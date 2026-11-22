@@ -97,7 +97,9 @@ def protected_regions(source: str) -> dict[str, str]:
 def slug(label: str) -> str:
     label = re.sub(r"<[^>]*>", "", label)
     label = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", label)
-    label = re.sub(r"[*_~]", "", label.replace(chr(96), "")).lower()
+    if re.search(r"(?<!\w)_(?=\S)|(?<=\S)_(?!\w)", label):
+        raise Refused("unsupported heading underscore markup")
+    label = re.sub(r"[*~]", "", label.replace(chr(96), "")).lower()
     label = "".join(c for c in label if c.isalnum() or c in " -_")
     return re.sub(r"\s+", "-", label.strip())
 
@@ -124,6 +126,10 @@ def markdown_prose(source: str) -> str:
     if active is not None:
         raise Refused("unterminated Markdown fence")
     prose = "".join(outside)
+    # Markdown headings inside raw HTML blocks are not rendered as headings.
+    # Until a full GFM parser is available, refuse these blocks fail closed.
+    if re.search(r"(?im)^[ \t]{0,3}</?(?:pre|script|style|textarea|div|table|details|summary|section|article|blockquote|ul|ol|li)(?=[\s>/])", prose):
+        raise Refused("unsupported raw HTML block")
     if re.search(r"\]\([^)]*<!--", prose, re.S):
         raise Refused("ambiguous Markdown comment marker")
     result: list[str] = []
