@@ -49,8 +49,14 @@ jobs:
               "https://github.com/UOR-Foundation/$name.git" "$tmp/$name"
             git -C "$tmp/$name" fetch origin "$base" "$head"
             git -C "$tmp/$name" checkout --detach "$head"
-            python3 sdk/ci/passive_readme_scope.py --repo "$tmp/$name" \
-              --base "$base" --head "$head" > "$tmp/receipt.json"
+            if python3 sdk/ci/passive_readme_scope.py --repo "$tmp/$name" \
+              --base "$base" --head "$head" > "$tmp/receipt.json"; then
+              :
+            else
+              code=$?
+              cat "$tmp/receipt.json" >&2
+              exit "$code"
+            fi
             python3 - "$tmp/receipt.json" "$name" sdk/ci/passive_readme_scope.py <<'PY'
           import hashlib
           import json
