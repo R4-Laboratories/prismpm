@@ -23,6 +23,10 @@ SHA = re.compile(r"^[a-f0-9]{40}$")
 MARKER = re.compile(r"<!--\s*(BEGIN|END)\s+([A-Z0-9_.:/ -]+?)\s*-->", re.I)
 COLON_MARKER = re.compile(r"<!--\s*([A-Z0-9_.:/-]+):(begin|end)(?:\s*\([^)]*\))?\s*-->", re.I)
 LINK = re.compile(r"!?\[[^\]]*\]\(\s*(?:<([^<>]+)>|([^\s)]+))(?:\s+['\"][^'\"]+['\"])?\s*\)")
+# Linked status badges are a legitimate nested Markdown image+link form.
+# Rewrite only that exact wrapper into two ordinary links; the existing target
+# and byte-level safety checks must still validate both destinations.
+NESTED_IMAGE_LINK = re.compile(r"\[(!\[[^\]\n]*\]\([^)\n]*\))\]\(([^)\n]*)\)")
 HTML_LOCAL = re.compile(r"\b(?:src|href)\s*=\s*['\"]([^'\"]+)['\"]", re.I)
 HEADER = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$", re.M)
 REFERENCE_USE = re.compile(r"!?\[[^\]\n]+\]\[[^\]\n]*\]")
@@ -169,7 +173,8 @@ def check_readme_links(root: Path, head: str, readme: str) -> tuple[int, int]:
         count = headings.get(base_slug, 0)
         headings[base_slug] = count + 1
         anchors.add(f"{base_slug}-{count}" if count else base_slug)
-    markdown_links = list(LINK.finditer(readme))
+    link_prose = NESTED_IMAGE_LINK.sub(lambda m: m.group(1) + "[linked image](" + m.group(2) + ")", readme)
+    markdown_links = list(LINK.finditer(link_prose))
     html_links = list(HTML_LOCAL.finditer(readme))
     if readme.count("](") != len(markdown_links):
         raise Refused("unsupported Markdown link syntax")
