@@ -145,6 +145,26 @@ class PassiveReadmeTests(unittest.TestCase):
         self.build(text=VALID + "\n## Hello_world\n[Broken](#helloworld)\n")
         self.refuse("unresolved README anchor")
 
+
+    def test_rejects_comment_fences_obscuring_rendered_link(self):
+        self.build(text=VALID + "\n<!--\n" + chr(96) * 3 + "\n-->\n"
+                   + "[Broken](missing.md)\n<!--\n" + chr(96) * 3 + "\n-->\n")
+        self.refuse("fence inside HTML comment")
+
+    def test_rejects_ghost_html_anchor_inside_inline_code(self):
+        self.build(text=VALID + "\n" + chr(96) + '<a id="ghost">'
+                   + chr(96) + "\n[Broken](#ghost)\n")
+        self.refuse("unresolved README anchor")
+
+    def test_rejects_ghost_html_anchor_inside_double_backtick_inline_code(self):
+        self.build(text=VALID + "\n" + chr(96) * 2 + '<a id="ghost">'
+                   + chr(96) * 2 + "\n[Broken](#ghost)\n")
+        self.refuse("unresolved README anchor")
+
+    def test_rejects_escaped_literal_html_anchor(self):
+        self.build(text=VALID + "\n\\" + '<a id="ghost">\n[Broken](#ghost)\n')
+        self.refuse("escaped HTML anchor")
+
     def test_rejects_unapproved_png(self):
         self.build()
         self.refuse("unapproved placeholder", "0" * 40)
