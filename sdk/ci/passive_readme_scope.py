@@ -117,6 +117,8 @@ def mask_inline_code(source: str) -> str:
         if j == len(spans):
             i += 1
             continue
+        if re.search(r"\r?\n[ \t]*\r?\n", source[spans[i].end():spans[j].start()]):
+            raise Refused("cross-paragraph inline code")
         for pos in range(spans[i].start(), spans[j].end()):
             if chars[pos] != "\n":
                 chars[pos] = " "
@@ -126,6 +128,13 @@ def mask_inline_code(source: str) -> str:
 
 def markdown_prose(source: str) -> str:
     """Exclude fenced code samples from anchor and local-link interpretation."""
+    if "\\" + chr(96) in source:
+        raise Refused("escaped backtick in Markdown")
+    if re.search(r"(?m)^#{1,6}[ \t]+[^\n]*\x60+", source):
+        raise Refused("inline code in Markdown heading")
+    if any(("<!--" in line or "-->" in line) and chr(96) in line
+           for line in source.splitlines()):
+        raise Refused("comment marker mixed with inline code")
     # GitHub Markdown does not interpret fences contained in HTML comments.
     # Reject this ambiguous construct rather than hiding rendered destinations.
     for comment in re.findall(r"<!--.*?-->", source, re.S):
