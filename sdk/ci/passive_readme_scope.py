@@ -104,8 +104,33 @@ def slug(label: str) -> str:
     return re.sub(r"\s+", "-", label.strip())
 
 
+def mask_inline_code(source: str) -> str:
+    """Hide actual backtick code spans before interpreting links or HTML anchors."""
+    spans = list(re.finditer(r"`+", source))
+    chars = list(source)
+    i = 0
+    while i < len(spans):
+        width = spans[i].end() - spans[i].start()
+        j = i + 1
+        while j < len(spans) and spans[j].end() - spans[j].start() != width:
+            j += 1
+        if j == len(spans):
+            i += 1
+            continue
+        for pos in range(spans[i].start(), spans[j].end()):
+            if chars[pos] != "\n":
+                chars[pos] = " "
+        i = j + 1
+    return "".join(chars)
+
+
 def markdown_prose(source: str) -> str:
     """Exclude fenced code samples from anchor and local-link interpretation."""
+    # GitHub Markdown does not interpret fences contained in HTML comments.
+    # Reject this ambiguous construct rather than hiding rendered destinations.
+    for comment in re.findall(r"<!--.*?-->", source, re.S):
+        if re.search(r"(?m)^[ \\t]{0,3}(?:`{3,}|~{3,})", comment):
+            raise Refused("fence inside HTML comment")
     outside: list[str] = []
     active: tuple[str, int] | None = None
     for line in source.splitlines(keepends=True):
@@ -165,7 +190,10 @@ def markdown_prose(source: str) -> str:
         at += 1
     if in_html_tag and quote:
         raise Refused("unterminated HTML attribute")
-    return "".join(result)
+    cleaned = "".join(result)
+    if re.search(r"\\\\<a\\s+(?:id|name)\\s*=", cleaned, re.I):
+        raise Refused("escaped HTML anchor")
+    return mask_inline_code(cleaned)
 
 
 def check_readme_links(root: Path, head: str, readme: str) -> tuple[int, int]:
