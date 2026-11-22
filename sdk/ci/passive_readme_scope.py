@@ -202,6 +202,11 @@ def markdown_prose(source: str) -> str:
     cleaned = "".join(result)
     if re.search(r"\\<a\s+(?:id|name)\s*=", cleaned, re.I):
         raise Refused("escaped HTML anchor")
+    # Passive qualification deliberately supports Markdown, not arbitrary raw HTML.
+    # This rejects tag-like text even in code spans: conservative FULL_REQUIRED is
+    # safer than incorrectly pairing attribute backticks or inventing anchors.
+    if re.search(r"</?[A-Za-z][A-Za-z0-9-]*(?=[\\s/>])", cleaned):
+        raise Refused("unsupported raw HTML tag")
     return mask_inline_code(cleaned)
 
 
