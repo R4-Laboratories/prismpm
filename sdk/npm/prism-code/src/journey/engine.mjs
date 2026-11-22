@@ -165,10 +165,7 @@ async function proveModel(dir, session, { log, frontend, snapshot, gaps, kernel,
 function modelReport(dir, session, result, { started, semanticId, via }) {
   const seconds = Math.round((Date.now() - started) / 100) / 10;
   const short = (name) => name.slice(name.lastIndexOf('.') + 1);
-  // Module.name, without the project's module_prefix: the name a register row gives a theorem (contract.mjs, R3).
-  const prefix = /^module_prefix = "([^"]+)"$/m.exec(existsSync(join(dir, 'lexlean.toml')) ? readFileSync(join(dir, 'lexlean.toml'), 'utf8') : '')?.[1] ?? null;
-  const qualified = (name) => (prefix && name.startsWith(`${prefix}.`) ? name.slice(prefix.length + 1) : name);
-  const theorems = result.theorems.map((t) => ({ theorem: short(t.name), qualified: qualified(t.name), proof: t.proof, status: t.status, axioms: t.axioms, ...(t.setAside ? { setAside: t.setAside } : {}) }));
+  const theorems = result.theorems.map((t) => ({ theorem: short(t.name), proof: t.proof, status: t.status, axioms: t.axioms, ...(t.setAside ? { setAside: t.setAside } : {}) }));
   if (result.refusal) return { ok: false, where: 'kernel', seconds, theorems, message: `The model could not be put to Lean's kernel: ${result.refusal}. This is a limit of this prover, not a verdict on the app.` };
   const missed = result.theorems.filter((t) => !t.status.startsWith('proved'));
   if (missed.length) return { ok: false, where: 'kernel', seconds, theorems, message: `${missed.length} of ${result.theorems.length} theorems are not proved: ${missed.slice(0, 3).map((t) => `${short(t.name)} (${t.status.replace(/^not proved: /, '')})`).join('; ')}.` };
