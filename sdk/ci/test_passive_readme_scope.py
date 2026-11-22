@@ -154,12 +154,12 @@ class PassiveReadmeTests(unittest.TestCase):
     def test_rejects_ghost_html_anchor_inside_inline_code(self):
         self.build(text=VALID + "\n" + chr(96) + '<a id="ghost">'
                    + chr(96) + "\n[Broken](#ghost)\n")
-        self.refuse("unresolved README anchor")
+        self.refuse("unsupported raw HTML tag")
 
     def test_rejects_ghost_html_anchor_inside_double_backtick_inline_code(self):
         self.build(text=VALID + "\n" + chr(96) * 2 + '<a id="ghost">'
                    + chr(96) * 2 + "\n[Broken](#ghost)\n")
-        self.refuse("unresolved README anchor")
+        self.refuse("unsupported raw HTML tag")
 
     def test_rejects_escaped_literal_html_anchor(self):
         self.build(text=VALID + "\n\\" + '<a id="ghost">\n[Broken](#ghost)\n')
@@ -190,6 +190,19 @@ class PassiveReadmeTests(unittest.TestCase):
         self.build(text=VALID + "\nInline " + chr(96) + "example()" + chr(96)
                    + " is ordinary documentation.\n")
         self.assertEqual(self.check()["classification"], "PASSIVE_README")
+
+
+    def test_rejects_html_attribute_backticks_hiding_broken_href(self):
+        self.build(text=VALID + '\n<a title="`" href="missing.md">Broken</a><span title="`">end</span>\n')
+        self.refuse("unsupported raw HTML tag")
+
+    def test_rejects_nested_anchor_inside_quoted_html_attribute(self):
+        self.build(text=VALID + "\n<span title='<a id=\"ghost\">'>text</span>\n[Broken](#ghost)\n")
+        self.refuse("unsupported raw HTML tag")
+
+    def test_rejects_even_benign_raw_html_from_passive_tier(self):
+        self.build(text=VALID + "\n<span>Valid HTML, but outside the lightweight Markdown contract</span>\n")
+        self.refuse("unsupported raw HTML tag")
 
     def test_rejects_unapproved_png(self):
         self.build()
@@ -264,7 +277,7 @@ class PassiveReadmeTests(unittest.TestCase):
 
     def test_rejects_unquoted_html_link_attribute(self):
         self.build(VALID + "\n<a href=missing.md>Broken</a>\n")
-        self.refuse("unsupported HTML link attribute")
+        self.refuse("unsupported raw HTML tag")
 
     def test_rejects_hidden_html_comment_heading(self):
         self.build(VALID + "\n[Ghost](#ghost)\n<!-- unrendered\n## Ghost\n-->\n")
