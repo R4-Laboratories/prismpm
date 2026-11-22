@@ -115,6 +115,23 @@ class PassiveReadmeTests(unittest.TestCase):
         self.assertEqual(set(receipt["paths"]), {"README.md", scope.BANNER})
         self.assertEqual(receipt["checked_local_links"], 3)
 
+
+    def test_passes_linked_image_badge_and_checks_outer_destination(self):
+        # Typical README badges wrap a remote image inside a clickable link.
+        # The outer local destination still must be checked.
+        self.build(text=VALID + "\n[![License](https://img.shields.io/badge/license-MIT-blue)](details.md)\n")
+        receipt = self.check()
+        self.assertEqual(receipt["classification"], "PASSIVE_README")
+        self.assertEqual(receipt["checked_local_links"], 4)
+
+    def test_rejects_linked_image_badge_with_missing_outer_target(self):
+        self.build(text=VALID + "\n[![License](https://example.org/badge.svg)](missing.md)\n")
+        self.refuse("missing or non-regular link target")
+
+    def test_rejects_linked_image_badge_with_traversal_outer_target(self):
+        self.build(text=VALID + "\n[![License](https://example.org/badge.svg)](../secret.md)\n")
+        self.refuse("local path escapes repository")
+
     def test_rejects_unapproved_png(self):
         self.build()
         self.refuse("unapproved placeholder", "0" * 40)
