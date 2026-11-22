@@ -165,6 +165,32 @@ class PassiveReadmeTests(unittest.TestCase):
         self.build(text=VALID + "\n\\" + '<a id="ghost">\n[Broken](#ghost)\n')
         self.refuse("escaped HTML anchor")
 
+
+    def test_rejects_escaped_code_delimiter_hiding_broken_link(self):
+        self.build(text=VALID + "\n\\" + chr(96)
+                   + " [Broken](missing.md) " + chr(96) + "\n")
+        self.refuse("escaped backtick in Markdown")
+
+    def test_rejects_cross_paragraph_code_span_hiding_broken_link(self):
+        self.build(text=VALID + "\n" + chr(96) + "\n\n"
+                   + "[Broken](missing.md)\n\n" + chr(96) + "\n")
+        self.refuse("cross-paragraph inline code")
+
+    def test_rejects_inline_code_heading_that_invents_anchor(self):
+        self.build(text=VALID + "\n## Hello " + chr(96) + "world" + chr(96)
+                   + "\n[Broken](#hello)\n")
+        self.refuse("inline code in Markdown heading")
+
+    def test_rejects_comment_delimiters_mixed_with_inline_code(self):
+        self.build(text=VALID + "\n" + chr(96) + "<!--" + chr(96)
+                   + " [Broken](missing.md) " + chr(96) + "-->" + chr(96) + "\n")
+        self.refuse("comment marker mixed with inline code")
+
+    def test_passes_ordinary_inline_code_in_body(self):
+        self.build(text=VALID + "\nInline " + chr(96) + "example()" + chr(96)
+                   + " is ordinary documentation.\n")
+        self.assertEqual(self.check()["classification"], "PASSIVE_README")
+
     def test_rejects_unapproved_png(self):
         self.build()
         self.refuse("unapproved placeholder", "0" * 40)
