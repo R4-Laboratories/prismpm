@@ -132,6 +132,19 @@ class PassiveReadmeTests(unittest.TestCase):
         self.build(text=VALID + "\n[![License](https://example.org/badge.svg)](../secret.md)\n")
         self.refuse("local path escapes repository")
 
+
+    def test_rejects_ghost_heading_from_raw_html_pre_block(self):
+        self.build(text=VALID + "\n<pre>\n## Ghost\n</pre>\n[Ghost](#ghost)\n")
+        self.refuse("unsupported raw HTML block")
+
+    def test_preserves_literal_underscore_heading_anchor(self):
+        self.build(text=VALID + "\n## Hello_world\n[Link](#hello_world)\n")
+        self.assertEqual(self.check()["classification"], "PASSIVE_README")
+
+    def test_rejects_invented_underscore_heading_anchor(self):
+        self.build(text=VALID + "\n## Hello_world\n[Broken](#helloworld)\n")
+        self.refuse("unresolved README anchor")
+
     def test_rejects_unapproved_png(self):
         self.build()
         self.refuse("unapproved placeholder", "0" * 40)
