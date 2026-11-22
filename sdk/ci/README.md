@@ -18,7 +18,7 @@ The command emits exactly one JSON object: a `PASSIVE_README` receipt with base,
 
 The publisher must release a reviewed tool with pinned SHA-256/committed Git revision and provenance. Consumers must select that tool from a **trusted base workflow** and validate its exact digest before execution; never download or execute the classifier, its tests or rule descriptions from a pull-request head. Base/head full identifiers must derive from a trusted GitHub event, be fully fetched, and correspond to the exact checked-out PR head. Unknown history and missing objects refuse. This CLI's `--base` and `--head` arguments are trust inputs, not self-authenticating identities.
 
-Current proposed eligible paths are `README.md` and `assets/readme-banner-PLACEHOLDER.png`, with the provisional image's immutable Git object `29273d499d3891ccc728f10eef601776884e639d`. Only changed regular files, intact recognized generated regions, verified local links/anchors and no other file changes can qualify. Future formats need new negative fixtures before broadening the allowlist.
+Current proposed eligible paths are `README.md` and `assets/readme-banner-PLACEHOLDER.png`, with the provisional image's immutable Git object `29273d499d3891ccc728f10eef601776884e639d`. Only changed regular files, intact recognized generated regions, verified local links/anchors and no other file changes can qualify. Future formats need new negative fixtures before broadening the allowlist. This first tier is deliberately Markdown-only: unsupported raw HTML, including tag-like markup inside inline code, receives `FULL_REQUIRED` rather than an optimistic validation receipt.
 
 ## Development proof
 
@@ -27,12 +27,12 @@ python3 -m unittest discover -s sdk/ci -p 'test_passive_readme_scope.py' -v
 cargo test --locked -p repo-conformance --test conformance conformance_rp_13 -- --exact
 ```
 
-`RP-13` checks the complete currently pinned **43-case** fixture inventory and refuses skipped/omitted cases. Additional repository conformance, model generation, Windows runner tests, reference-style Markdown links, HTML link interpretation, duplicate heading slugs, Unicode, symlink changes and trust-root forgery remain production-admission review targets. A green fixture run is *algorithm evidence*, not an independently released tool.
+`RP-13` checks the complete currently pinned **61-case** fixture inventory and refuses skipped/omitted cases. Additional repository conformance, model generation, Windows runner tests, reference-style Markdown links, HTML link interpretation, duplicate heading slugs, Unicode, symlink changes and trust-root forgery remain production-admission review targets. A green fixture run is *algorithm evidence*, not an independently released tool.
 
 ## Integration and release gates
 
 1. Land upstream model/contract and executable conformance only after full PrismPM CI, independent adversarial review and generated `CONFORMANCE.md` parity.
 2. Produce a small portable independently runnable SDK CI release with immutable digest and attestation; verify it works without Docker or Lean on a docs-only runner.
-3. Rewrite Template #111 to invoke the **base-pinned SDK artifact**, remove three handwritten non-Prism files, and regenerate its modeled conformance outputs without breaking the `audit-prism` ratchet.
+3. Create a new compliant Template integration PR (the handwritten prototype #111 was closed as superseded). Invoke only the **base-pinned SDK artifact**, keep the three prototype non-Prism implementation files out of Template, and regenerate modeled conformance outputs without breaking the `audit-prism` ratchet.
 4. Keep full source/model/lock/generated workflows, main, merge-group, release and publication acceptance. The new stable required check must witness all selected jobs and cannot be trivially green.
 5. Run a real docs-only PR and a mixed-source PR as positive/negative deployments, verify effective branch-protection contexts, then and only then merge MNIST #24 and Calculator Example #31.
