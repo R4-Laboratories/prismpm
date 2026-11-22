@@ -22,8 +22,34 @@ pub const SESSION_CONTRACT: &str = "hologram:guest/core-wasm@2";
 pub const CHECKPOINT_CONTRACT: &str = "hologram:guest/core-wasm@3";
 /// The schema of the package's `generation-manifest.json`.
 pub const TARGET_SCHEMA: &str = "prismpm/core-wasm-session-target/1";
-/// The most responses one step may return.
-pub const RESPONSE_COUNT_LIMIT: u32 = 65_535;
+/// The most responses one step may return; the binary application profile owns the bound.
+pub use crate::holo::binary_application::RESPONSE_COUNT_LIMIT;
+
+// The spec is built here, not in `holo`, so the format module never reaches the
+// generator: `session_guest` reads `holo`, and `holo` reads nothing of this module.
+impl crate::holo::binary_application::BinaryApplication {
+    /// The session guest spec its build generates, for @2 and @3.
+    pub fn session_spec(
+        &self,
+        crate_name: &str,
+        entry: &str,
+        input_ir_sha256: &str,
+    ) -> Option<SessionGuestSpec> {
+        let session = self.session.as_ref()?;
+        Some(SessionGuestSpec {
+            crate_name: crate_name.to_owned(),
+            entry: entry.to_owned(),
+            request_maximum: u32::try_from(self.resolved_frame_maximum()).ok()?,
+            state_maximum: session.state_maximum,
+            response_maximum: self.response_maximum,
+            response_count_maximum: session.response_count_maximum,
+            maximum_pages: self.core_memory_pages,
+            stack_bytes: self.core_stack_bytes,
+            input_ir_sha256: input_ir_sha256.to_owned(),
+            checkpoint: self.core_contract == crate::holo::binary_application::CHECKPOINT,
+        })
+    }
+}
 
 const RUNTIME_TEMPLATE: &str = include_str!("session_guest/runtime.rs.in");
 const CHECKPOINT_TEMPLATE: &str = include_str!("session_guest/checkpoint.rs.in");
