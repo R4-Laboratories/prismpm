@@ -129,7 +129,7 @@ def markdown_prose(source: str) -> str:
     # GitHub Markdown does not interpret fences contained in HTML comments.
     # Reject this ambiguous construct rather than hiding rendered destinations.
     for comment in re.findall(r"<!--.*?-->", source, re.S):
-        if re.search(r"(?m)^[ \\t]{0,3}(?:`{3,}|~{3,})", comment):
+        if re.search(r"(?m)^[ \t]{0,3}(?:`{3,}|~{3,})", comment):
             raise Refused("fence inside HTML comment")
     outside: list[str] = []
     active: tuple[str, int] | None = None
@@ -191,7 +191,7 @@ def markdown_prose(source: str) -> str:
     if in_html_tag and quote:
         raise Refused("unterminated HTML attribute")
     cleaned = "".join(result)
-    if re.search(r"\\\\<a\\s+(?:id|name)\\s*=", cleaned, re.I):
+    if re.search(r"\\<a\s+(?:id|name)\s*=", cleaned, re.I):
         raise Refused("escaped HTML anchor")
     return mask_inline_code(cleaned)
 
