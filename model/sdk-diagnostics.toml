@@ -61,6 +61,11 @@ capability = "AL-07"
 statement = "The .holo archive has no model extension, or its model extension names no model_content_kappa, so the model cannot be bound to the archive."
 
 [[error]]
+code = "archive.sources"
+capability = "AL-07"
+statement = "The sources object of a holo v6 does not read, lists no file, names a file that does not decide the model, or holds other bytes than its index names."
+
+[[error]]
 code = "archive.version"
 capability = "AL-07"
 statement = "The .holo archive has a physical version other than the one this version reads."
@@ -306,6 +311,11 @@ statement = "The container was read back from its store, which does not keep its
 code = "container.store"
 capability = "DK-43"
 statement = "The container store directory cannot be created or written; set PRISM_HOME to a directory that can be written."
+
+[[error]]
+code = "contract.artifact"
+capability = "DK-51"
+statement = "An authority in a template register names a committed artifact that is missing, is not regular files, or whose recomputed SHA-256 is not the checksum its row records."
 
 [[error]]
 code = "contract.authority"

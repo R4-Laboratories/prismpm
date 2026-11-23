@@ -39,7 +39,10 @@ import { LEXLEAN, registerLexLean, tokenTypes } from './lexlean-language.js';
 import { prismTerminal } from './model-terminal.js';
 import { ITerminalService } from '@codingame/monaco-vscode-terminal-service-override';
 
-const PAUSE_MS = 350;
+// How long after a keystroke LexLean is asked. A check takes tens of milliseconds, so the pause is one frame or
+// two, enough to take a burst of keys as one edit; and only one check is ever waiting, the newest, so typing faster
+// than LexLean answers never builds a queue behind what is on screen.
+const PAUSE_MS = 40;
 const ERROR = 8; // MarkerSeverity.Error
 const strip = document.getElementById('strip');
 const state = (window.prismModel = { ready: false, checks: 0, last: null, proof: null, error: null, markers: 0 });
@@ -100,6 +103,26 @@ const asked = HOST ? hostedModel() : new URLSearchParams(location.search).get('p
 const PROJECT = asked ? new URL(asked.replace(/\/?$/, '/'), location.href).href : null;
 const files = {};
 let listing, pin;
+// Which file of a model is opened first is part of its listing, which the app publishes. Under a host it is kept in
+// the app's own storage beside the model, so the model can be opened again with its site out of reach.
+const LISTING_KEPT = '/prism-ide/project.json';
+async function rememberListing(of) {
+  try { await HOST.space.storage.writeFile(LISTING_KEPT, new TextEncoder().encode(JSON.stringify({ entry: of.entry, files: of.files }))); } catch { /* storage that refuses keeps nothing; the next visit asks the app's site again */ }
+}
+/** The model as the app's holospace holds it, `{ listing, files }`, or null when it holds none or its listing is not kept. */
+async function heldModel() {
+  try {
+    const workspace = HOST.space.workspace;
+    const there = (await walkProvider(workspace)).filter((entry) => !entry.dir).map((entry) => entry.path);
+    if (there.length === 0) return null;
+    const kept = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await HOST.space.storage.readFile(LISTING_KEPT)));
+    if (typeof kept?.entry !== 'string' || !there.includes(kept.entry)) return null;
+    const decoder = new TextDecoder('utf-8', { fatal: true });
+    const held = {};
+    for (const path of there) held['/' + path] = decoder.decode(await workspace.readFile('/' + path));
+    return { listing: { entry: kept.entry, files: there.slice().sort() }, files: held };
+  } catch { return null; }
+}
 // ?model=blake3:<label>&registry=<address>&namespace=<name> opens a model by its content: the archive "Download
 // model" makes, fetched from a kappa-registry under its BLAKE3 label and taken only if its bytes are that label.
 const wanted = new URLSearchParams(location.search);
@@ -120,12 +143,23 @@ if (BY_LABEL) {
     throw error;
   }
 } else try {
-  [listing, pin] = await Promise.all([json(PROJECT ? PROJECT + 'project.json' : EDIT + 'project.json'), json(EDIT + 'pin.json')]);
-  await Promise.all(listing.files.map(async (path) => {
-    const response = await fresh((PROJECT ?? EDIT + 'project/') + path);
-    if (!response.ok) throw new Error(path + ' answered ' + response.status);
-    files['/' + path] = await response.text();
-  }));
+  pin = await json(EDIT + 'pin.json');
+  // Under a host the model is opened from the app's holospace when it is already there, with nothing fetched: the
+  // app's own site is asked only on the first visit, when the holospace is empty. So a second visit needs no network.
+  const held = HOST ? await heldModel() : null;
+  if (held) {
+    listing = held.listing;
+    Object.assign(files, held.files);
+    state.source = { kind: 'holospace', files: listing.files.length };
+  } else {
+    listing = await json(PROJECT ? PROJECT + 'project.json' : EDIT + 'project.json');
+    await Promise.all(listing.files.map(async (path) => {
+      const response = await fresh((PROJECT ?? EDIT + 'project/') + path);
+      if (!response.ok) throw new Error(path + ' answered ' + response.status);
+      files['/' + path] = await response.text();
+    }));
+    if (HOST) await rememberListing(listing);
+  }
 } catch (error) {
   // A browser gives no reason when another site's files may not be read, so the likely ones are named.
   state.error = String(error?.message ?? error);
@@ -317,6 +351,11 @@ const kernel = channel(EDIT + 'prove-worker.mjs', noted('kernel'));
 let theoremProver = null;
 // What a running build says as each of its steps begins.
 let onBuildStage = null;
+let liveNow = null;
+let buildNow = null; // the terminal's build: the page's own, so what it builds is what is shown and can be pushed
+let verifyNow = null;
+let liveJudge = null;
+let liveShow = null;
 const theorems = () => {
   if (!theoremProver) {
     theoremProver = channel(EDIT + 'model-prove-worker.mjs', (note) => { if (note.stage) { state.building = note.stage; onBuildStage?.(note.stage); } else state.modelKernel = note; });
@@ -342,6 +381,8 @@ async function commandLine(io) {
     tables: published.tables, luts: published.luts, rules, kappa, reuseAdmits, project: () => projectNow(),
     check: (project) => lexlean.ask({ files: project }), snapshotOf: (project) => lexlean.ask({ files: project, snapshot: true }),
     prove: (words, guarantees) => kernel.ask({ words, guarantees }),
+    build: (project) => { if (!buildNow) throw new Error('the page is not ready to build yet'); return buildNow(project); },
+    verify: () => { if (!verifyNow) throw new Error('the page is not ready to verify yet'); return verifyNow(); },
     held: async () => ({ lexlean: await settled.lexlean, kernel: await settled.kernel }),
     pin, manifest, kept: createKeptIn(await openStore({ kappa })), change: { write: changing('write'), remove: changing('remove') },
     // A paste of several lines is one block; the effects table says to ask before it is entered.
@@ -376,7 +417,8 @@ try {
   // ?theme=<a theme's name> opens the page in that theme; without it, the workbench's own choice stands.
   // Dark+ unless the address names another theme: ?theme=<a theme's name, as the command palette lists it>.
   const theme = new URLSearchParams(location.search).get('theme') || 'Default Dark+';
-  await initUserConfiguration(JSON.stringify({ 'editor.semanticHighlighting.enabled': true, 'workbench.colorTheme': theme }));
+  // No minimap: it is one more thing drawn on every keystroke, and the files here are short.
+  await initUserConfiguration(JSON.stringify({ 'editor.semanticHighlighting.enabled': true, 'workbench.colorTheme': theme, 'editor.minimap.enabled': false }));
 
   await initialize({
     ...getExtensionsOverride({ enableWorkerExtensionHost: true }), ...getFilesOverride(), ...getConfigurationOverride(),
@@ -450,6 +492,8 @@ try {
   const runKeep = document.getElementById('runKeep');
   const runLog = document.getElementById('runLog');
   let running = null;
+  let runningLabel = null; // the BLAKE3 label of the holo that is running
+  let lastSent = null; // the last request typed in the box, sent again to the next build when Live is on
   // The app's own page, when its holo carries one: the View's files made into one document by Holospace's library
   // and shown in a frame that may run scripts and nothing else (no network, no storage, no way out of the frame; the
   // document carries the library's own content policy). What the page asks of its app is sent as the page gave it,
@@ -519,10 +563,11 @@ try {
     if (!running) throw new Error('nothing is ready to run: build first');
     const answers = await ask(runKeep.checked ? [...running.steps, text].join(';') : text);
     if (runKeep.checked) running.steps.push(text);
+    lastSent = text;
     return answers;
   };
   runForm.addEventListener('submit', (event) => { event.preventDefault(); const text = runInput.value; if (text === '') return; runInput.value = ''; window.prismModel.send(text); });
-  document.getElementById('runClear').addEventListener('click', () => { if (running) running.steps = []; runLog.textContent = ''; if (state.run) { state.run.sent = []; state.run.answers = []; } });
+  document.getElementById('runClear').addEventListener('click', () => { lastSent = null; if (running) running.steps = []; runLog.textContent = ''; if (state.run) { state.run.sent = []; state.run.answers = []; } });
   // Push: the holo that was just built goes to a registry by the package's own push (prism-code/push-core.mjs,
   // the steps `prism-code push` runs, with oci-registry.mjs as the client). Nothing of it is this page's: the page
   // gives the bytes, the reference and, when the registry asks, what the reader typed, which is held for that one
@@ -543,6 +588,44 @@ try {
     state.pushed = { label: 'blake3:' + result.blake3, where: result.reference, digest: result.digest, tags: result.tags, uploaded: result.layer.uploaded, referrers: result.referrers.length };
     return state.pushed;
   };
+  // Pull: the holo a reference names is fetched with the package's registry client, which takes the manifest and
+  // the layer only as the bytes their digests name. If a BLAKE3 label was asked for, the bytes must derive to it.
+  // Then it is judged here as any holo is before it runs: by Holospace's library, in this tab (its seal, its
+  // members, its examples replayed). Nothing is proved again by a pull, and no proof term is produced: a holo does
+  // not carry a proof record yet, so what is said of its theorems is nothing.
+  window.prismModel.pull = async (target, { label = null, username = '', password = '' } = {}) => {
+    const [{ createRegistryClient }, { parseReference }, { holoLayerOf }, { kappa }] = await Promise.all(
+      ['oci-registry.mjs', 'oci-reference.mjs', 'oci-manifest.mjs', 'blake3.mjs'].map((name) => import(/* @vite-ignore */ EDIT + 'prism-code/' + name)));
+    const reference = parseReference(target);
+    if (reference.kind !== 'registry') throw new Error('a page pulls from a registry: name it as registry.example/name:tag');
+    const asked = username !== '' || password !== '';
+    const client = createRegistryClient(reference, { resolveCredentials: asked ? () => ({ username, password }) : undefined });
+    const manifest = await client.getManifest(reference.digest ?? reference.tag);
+    const layer = holoLayerOf(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(manifest.bytes)));
+    if (!layer || typeof layer.digest !== 'string' || !Number.isSafeInteger(layer.size) || layer.size < 0) throw new Error('what is at that address is not a holo: its manifest does not have exactly one holo layer');
+    if (layer.size > 64 * 1024 * 1024) throw new Error(`the holo there is ${layer.size} bytes, more than a page takes`);
+    const bytes = await client.getBlob(layer.digest, layer.size);
+    const got = kappa(bytes);
+    if (label !== null && got !== label) throw new Error(`the holo there is ${got}, not the ${label} that was asked for`);
+    window.prismModel.holo = () => bytes;
+    await openRun(bytes);
+    state.pulled = { label: got, from: target, digest: manifest.digest, bytes: bytes.length, judged: state.run?.verdict ?? null, reproved: null, termsProduced: 0 };
+    return state.pulled;
+  };
+  document.getElementById('pullButton').addEventListener('click', async () => {
+    const target = document.getElementById('pushTarget').value.trim();
+    if (target === '') return;
+    const secret = document.getElementById('pushSecret');
+    pushSaid.textContent = 'Pulling…';
+    try {
+      const pulled = await window.prismModel.pull(target, { username: document.getElementById('pushUser').value, password: secret.value });
+      pushSaid.textContent = `Pulled ${pulled.label}, ${pulled.bytes} bytes, and judged here: ${pulled.judged ?? 'not judged'}. Its theorems were not proved again; nothing says they hold but the build that made it.`;
+      document.getElementById('pushButton').disabled = false;
+    } catch (error) {
+      state.pulled = { error: String(error?.code ?? ''), message: String(error?.message ?? error) };
+      pushSaid.textContent = state.pulled.error === 'registry_auth_failed' ? 'Not pulled: the registry asks for a user name and a password or token.' : `Not pulled: ${state.pulled.message}`;
+    } finally { secret.value = ''; }
+  });
   pushForm.addEventListener('submit', async (event) => {
     event.preventDefault();
     const target = document.getElementById('pushTarget').value.trim();
@@ -561,8 +644,73 @@ try {
   // Build: the package's own build, in the worker that holds LexLean and Lean's kernel. The holo is offered only
   // when the build gives one: every theorem proved, the holo read back verified, every acceptance vector passing.
   const buildButton = document.getElementById('build');
-  window.prismModel.build = async () => {
-    const project = whole();
+  // Live: after each edit that checks and whose theorems are all proved, the model is built and the app that was
+  // built is the one shown. Every such build is a whole build: checked, proved by Lean's kernel, read back verified,
+  // its examples passing. So what is shown is always a proved app, and an edit that is not proved changes nothing that
+  // is running. A build is named by the BLAKE3 label of the model it was made from and the app by the label of its
+  // holo: the same model is not built twice, and the same holo is not opened twice.
+  const liveBox = document.getElementById('live');
+  try { const kept = localStorage.getItem('prism-ide-live'); if (kept !== null) liveBox.checked = kept === 'on'; } catch { /* no storage: the box as the page has it */ }
+  state.live = { on: liveBox.checked, builds: 0, shown: 0, ms: null, building: false };
+  let builtModel = null; // the label of the model the last build was made from
+  let liveAgain = false;
+  let editedAt = null; // when the first edit not yet shown was made
+  async function liveBuild() {
+    if (!liveBox.checked) return;
+    if (state.live.building) { liveAgain = true; return; }
+    let label;
+    try { label = modelTar(whole()).label; } catch { return; }
+    if (label === builtModel) { editedAt = null; return; }
+    state.live.building = true;
+    try { await liveDone(await buildAsk(whole())); } catch (error) { took.textContent = 'Not built: ' + String(error?.message ?? error); took.hidden = false; buildButton.disabled = false; }
+    state.live.building = false;
+    if (liveAgain) { liveAgain = false; liveBuild(); }
+  }
+  /** A live build's answer, shown: the app it made is the one that runs. */
+  async function liveDone(reply) {
+    const since = editedAt;
+    editedAt = null;
+    const built = await finishBuild(reply, { live: true });
+    state.live.builds++;
+    if (built?.holo) {
+      state.live.shown++;
+      // From the first edit this build holds to the app it made being the one that runs.
+      if (since !== null) state.live.ms = Math.round(performance.now() - since);
+    }
+  }
+  // Live, for a model with theorems of its own: the build judges the theorems, so it is asked for in place of the
+  // judging alone, and one pass of Lean's kernel gives both the marks in the editor and the app. Null when a build
+  // is already out, and the theorems are then judged as they are without Live.
+  liveJudge = async (project) => {
+    if (!liveBox.checked || state.live.building) return null;
+    state.live.building = true;
+    try { return await buildAsk(project); } catch { return null; } finally { state.live.building = false; }
+  };
+  liveShow = async (reply) => {
+    try { await liveDone(reply); } catch (error) { took.textContent = 'Not built: ' + String(error?.message ?? error); took.hidden = false; }
+    if (liveAgain) { liveAgain = false; liveBuild(); }
+  };
+  liveBox.addEventListener('change', () => {
+    state.live.on = liveBox.checked;
+    try { localStorage.setItem('prism-ide-live', liveBox.checked ? 'on' : 'off'); } catch { /* not remembered */ }
+    if (liveBox.checked) liveNow?.();
+  });
+  window.prismModel.build = async ({ live = false } = {}) => finishBuild(await buildAsk(whole()), { live });
+  // The terminal's two words. `build` is this page's build of the files the terminal holds, so the holo it makes is
+  // the one shown, run and pushed. `verify` has Holospace's library judge that holo again, as it is judged before it
+  // runs: its seal, its members, its examples replayed.
+  buildNow = async (project) => finishBuild(await buildAsk(project), { live: liveBox.checked });
+  verifyNow = async () => {
+    const bytes = window.prismModel.holo?.();
+    if (!bytes) return { why: 'Nothing is built to verify. Type build first.' };
+    const [h, { kappa }] = await Promise.all([library(), import(/* @vite-ignore */ EDIT + 'prism-code/blake3.mjs')]);
+    const opened = await h.open(bytes.slice());
+    return { label: kappa(bytes), bytes: bytes.length, verdict: opened.verdict, error: opened.error ?? null, replay: opened.replay ?? null };
+  };
+  /** The build of a model, asked of the worker. Its answer carries the label of the model it was made from. */
+  async function buildAsk(project) {
+    let model = null;
+    try { model = modelTar(project).label; } catch { /* not a model that can be named: built, and not remembered */ }
     buildButton.disabled = true;
     const steps = { check: 'LexLean is checking the model', prove: 'Lean\'s kernel is judging its theorems', build: 'the holo is being made' };
     onBuildStage = (stage) => { took.textContent = `Building in this tab: ${steps[stage] ?? stage}…`; };
@@ -571,6 +719,10 @@ try {
     const reply = await theorems().ask({ build: true, files: project });
     onBuildStage = null;
     buildButton.disabled = false;
+    return { ...reply, model };
+  }
+  async function finishBuild(reply, { live = false } = {}) {
+    builtModel = reply.model ?? null;
     const built = reply.built;
     if (!built) {
       state.built = { ok: false, error: reply.error ?? 'no answer' };
@@ -582,12 +734,29 @@ try {
       diagnostics: (built.diagnostics ?? []).length, holo: built.holo ? { label: built.holo.label, name: built.holo.name, bytes: built.holo.bytes.length, semanticId: built.holo.semanticId } : null };
     // The bytes are kept for whoever runs or saves the holo next; a failed build keeps none.
     window.prismModel.holo = built.holo ? () => built.holo.bytes : null;
-    pushForm.hidden = !built.holo;
+    document.getElementById('pushButton').disabled = !built.holo;
     pushSaid.textContent = '';
-    await openRun(built.holo ? built.holo.bytes : null);
     if (!built.holo) {
+      // Live: a build that gives no holo replaces nothing. The app that was running stays, and is said to be the
+      // earlier one.
+      if (live && running) { took.textContent = `Not built (stopped at ${built.stage}): ${built.message} The app shown is the last build that was proved.`; return state.built; }
+      runningLabel = null;
+      await openRun(null);
       took.textContent = `Not built (stopped at ${built.stage}): ${built.message}`;
       return state.built;
+    }
+    if (live && running && built.holo.label === runningLabel) {
+      // The same holo, byte for byte, is already the one running: nothing is opened again.
+    } else {
+      const before = live && running ? { steps: [...running.steps], last: lastSent, keep: runKeep.checked } : null;
+      await openRun(built.holo.bytes);
+      runningLabel = running ? built.holo.label : null;
+      // Live: the request last typed is asked of the new app, after the same earlier ones, so its answer is seen
+      // to change with the model.
+      if (before && before.last !== null && running) {
+        running.steps = before.keep ? before.steps.slice(0, -1) : [];
+        await window.prismModel.send(before.last).catch(() => {});
+      }
     }
     const name = `${built.holo.name || 'app'}.holo`;
     took.textContent = '';
@@ -655,13 +824,29 @@ try {
   window.prismModel.marks = () => markers.read({}).map((m) => ({ file: pathOf(m.resource), line: m.startLineNumber, code: m.code, owner: m.owner }));
 
   let latest = 0;
+  // One check with LexLean at a time. An edit made while one is out is checked as soon as it comes back, and what
+  // was typed in between is checked once, as it then stands.
+  let checking = false;
+  let checkAgain = false;
+  let provedFor = 0; // the check after which every theorem or guarantee of the model stood proved
   async function run() {
+    await judge();
+    if (provedFor === latest && !checking) liveBuild();
+  }
+  liveNow = () => { if (provedFor === latest && !checking) liveBuild(); };
+  async function judge() {
+    if (checking) { checkAgain = true; return; }
     const mine = ++latest;
     const project = whole();
     const text = project[entry];
     const edited = Object.keys(project).some((path) => project[path] !== files[path]);
     say('Checking…');
-    const reply = await lexlean.ask({ files: project });
+    checking = true;
+    const asked = performance.now();
+    let reply;
+    try { reply = await lexlean.ask({ files: project }); } finally { checking = false; }
+    state.checkMs = Math.round(performance.now() - asked);
+    if (checkAgain) { checkAgain = false; queueMicrotask(run); }
     if (mine !== latest) return;
     state.checks++;
     if (reply.error) { state.last = { error: reply.error }; say('LexLean did not answer: ' + reply.error, 'bad'); state.ready = true; return; }
@@ -699,7 +884,9 @@ try {
       state.proof = { table: false };
       compare(null, edited);
       say(`The model checks, in ${reply.ms} ms. Lean's kernel is judging its theorems in this tab` + (state.modelKernel?.ready ? '…' : '; the kernel is opened once, which takes some seconds…'));
-      const put = await theorems().ask({ files: project });
+      const liveReply = await liveJudge?.(project) ?? null;
+      const judgedByBuild = Array.isArray(liveReply?.built?.theorems);
+      const put = judgedByBuild ? { result: { theorems: liveReply.built.theorems, via: 'the build', message: liveReply.built.message }, ms: null } : await theorems().ask({ files: project });
       if (mine !== latest) return;
       const proving = put.result;
       if (!proving) {
@@ -734,6 +921,8 @@ try {
         : `${provedCount} of ${total} theorems proved by Lean's kernel in this tab` + (put.ms ? `, in ${put.ms} ms` : '') + (missed.length === 0 ? '.' : `; ${missed.length} not, listed under Problems.`), total > 0 && missed.length === 0 ? 'ok' : total === 0 ? 'ok' : 'bad');
       state.markers = markers.read({}).length;
       state.ready = true;
+      if (missed.length === 0) provedFor = mine;
+      if (judgedByBuild) await liveShow(liveReply);
       return;
     }
     const value = (f, v) => (f.values ? f.values[v] : v);
@@ -758,6 +947,7 @@ try {
     say(`${proved} of ${statuses.length} guarantees proved by Lean's kernel in this tab` + (judged.ms ? `, in ${judged.ms} ms` : '') + (proved === statuses.length ? '.' : `; ${statuses.length - proved} not, listed under Problems.`), proved === statuses.length ? 'ok' : 'bad');
     state.markers = markers.read({ resource }).length;
     state.ready = true;
+    if (proved === statuses.length) provedFor = mine;
   }
 
   // Any file of the model that is open is watched: a change to any of them is a change to the model.
@@ -766,14 +956,14 @@ try {
     const path = pathOf(m.uri);
     if (path === null) return;
     if (m.getLanguageId() !== LEXLEAN && path.endsWith('.lex.tex')) monaco.editor.setModelLanguage(m, LEXLEAN);
-    m.onDidChangeContent(() => { current[path] = m.getValue(); keep(); clearTimeout(timer); timer = setTimeout(run, PAUSE_MS); });
+    m.onDidChangeContent(() => { current[path] = m.getValue(); editedAt ??= performance.now(); keep(); clearTimeout(timer); timer = setTimeout(run, PAUSE_MS); });
   };
   monaco.editor.getModels().forEach(watch);
   monaco.editor.onDidCreateModel(watch);
   // The terminal's six commands that change a file. An open file changes in its editor, so the change can be
   // undone there; a file that is not open changes where the workbench reads it from. Either way it is kept with
   // the draft and the model is checked again. A removed file is back when the page is loaded again.
-  const changedByTerminal = () => { keep(); clearTimeout(timer); timer = setTimeout(run, PAUSE_MS); };
+  const changedByTerminal = () => { editedAt ??= performance.now(); keep(); clearTimeout(timer); timer = setTimeout(run, PAUSE_MS); };
   changeNow = {
     write(path, text) {
       removed.delete(path);
