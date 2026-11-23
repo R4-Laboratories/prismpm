@@ -1,0 +1,7 @@
+receipt cee4eb88b272aea7b05f255fe3ca0f9135aec125ebe63e6f13983e0e4cf28b4e pass
+obligation fixtures-golden
+revision d7fc52acb9371b8c19d5713affca7ee9446d499f
+sandbox prism/1 ghcr.io/uor-foundation/prismpm-sdk-candidate@sha256:6fe8aba8e5094c549a3c7f7ba26e1ff43c60ab7098403fdb35a7aff1dac56cad 1000:1000 0022 tmp/prismpm-home tmp pinned
+peer runner
+workflow UOR-Foundation/prismpm/.github/workflows/prism-delegation.yml@refs/pull/850/merge
+run 45148176197-1
