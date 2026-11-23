@@ -1,0 +1,7 @@
+receipt 95f43a8e2a31695fe189acb546f73aec057213b1951a454ae90d18a355adc44d pass
+obligation model-audits
+revision b03055e59588694d4d34acd1bc6525ba2f4f9ba5
+sandbox prism/1 ghcr.io/uor-foundation/prismpm-sdk-candidate@sha256:6fe8aba8e5094c549a3c7f7ba26e1ff43c60ab7098403fdb35a7aff1dac56cad 1000:1000 0022 tmp/prismpm-home tmp daemon
+peer runner
+workflow UOR-Foundation/prismpm/.github/workflows/prism-delegation.yml@refs/pull/877/merge
+run 45195207941-1
