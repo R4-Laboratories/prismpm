@@ -149,3 +149,36 @@ test('the build asks the prover, reports each theorem, and builds the same holo 
   assert.equal(built.holo.label, bare.holo.label, 'proving changes no byte of the holo');
   assert.equal(bare.proved, false);
 });
+
+test('a LexLean with no declare command is asked for declarations once, not at every proof', { skip: noLexlean }, async () => {
+  const dir = appDir(mkdtempSync(join(tmpdir(), 'prism-prove-core-once-')));
+  startApp(dir, 'decision-app');
+  const files = projectFiles(dir);
+  // A module of its own, so what an earlier case learned about another module does not stand in for this one.
+  const lexlean = await WebAssembly.compile(decoded(readFileSync(lexleanWasmFile({}))));
+  const { lexleanSnapshot, lexleanDeclare } = await import('../src/journey/lexlean-core.mjs');
+  const { snapshot: taken } = await lexleanSnapshot(lexlean, files);
+  const k = await kernel();
+  const supported = (await lexleanDeclare(lexlean, files, k.baseText)).unsupported !== true;
+  // Every run of LexLean is one instance of the module: count them.
+  const real = WebAssembly.instantiate;
+  let runs = 0;
+  WebAssembly.instantiate = (given, ...rest) => { if (given === lexlean) runs += 1; return real(given, ...rest); };
+  try {
+    const prove = kernelProver(k);
+    const first = await prove({ files, snapshot: taken, lexlean });
+    const afterFirst = runs;
+    const second = await prove({ files, snapshot: taken, lexlean });
+    assert.equal(first.ok, true, first.message);
+    assert.equal(second.ok, true);
+    assert.deepEqual(second.theorems.map((t) => t.status), first.theorems.map((t) => t.status));
+    if (supported) assert.equal(runs, 2, 'a LexLean that writes declarations is asked each time');
+    else {
+      assert.equal(afterFirst, 1, 'asked once');
+      assert.equal(runs, 1, 'and not again: the second proof starts no LexLean at all');
+      assert.equal(first.via, 'the semantic snapshot');
+    }
+  } finally {
+    WebAssembly.instantiate = real;
+  }
+});

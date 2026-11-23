@@ -223,6 +223,9 @@ export function reported(th) {
   return { theorem: short(th.name), name: th.name, proof: th.proof, status, detail: th.status, axioms: th.axioms ?? null, remembered: th.remembered === true, ms: th.ms ?? null };
 }
 
+/** The LexLean modules found to have no `declare` command, so each is asked once. */
+const noDeclare = new WeakSet();
+
 /**
  * The prover the build asks (build-core.mjs, `prove`), over an open kernel. LexLean's own declarations are judged
  * when this LexLean writes them; otherwise the model is lowered here from its semantic snapshot. `known` and `keep`
@@ -235,7 +238,10 @@ export function kernelProver(k, { known = new Map(), keep = null } = {}) {
   return async ({ files, snapshot, lexlean }) => {
     let result = null;
     let via = 'the semantic snapshot';
-    const declared = await lexleanDeclare(lexlean, files, k.baseText);
+    // A LexLean without `declare` is asked once. Asking costs an instance of LexLean, 86 MB of memory before it
+    // reads a line, and a copy of the kernel's 19 MB library for it to read; a page cannot spend that per proof.
+    const declared = noDeclare.has(lexlean) ? { ok: false, unsupported: true } : await lexleanDeclare(lexlean, files, k.baseText);
+    if (declared.unsupported) noDeclare.add(lexlean);
     if (declared.ok) {
       result = await proveDeclared(declared.document, k);
       via = "LexLean's own declarations";

@@ -23,25 +23,30 @@ let ready = null;
 async function start() {
   const pins = await (await fetch('/pins.json')).json();
   const pin = { kappa: pins.lexlean, url: '/lexlean.wasm.gz', encoding: 'gzip' };
-  const store = memoryStore();
-  const through = { store, fetch: (url) => fetch(url) };
-  const fetched = await admitModule(pin, through);
-  // Read back from the store, with no fetch to fall back on: the bytes are hashed again before they are compiled.
-  const kept = await admitModule(pin, { store });
-  // Planted: the same bytes asked for under another label are refused, and never compiled for the caller.
+  const get = (url) => fetch(url);
+  // LexLean is admitted once and held once. It is 19 MB, and every module compiled from it and every copy of its
+  // bytes is memory a page does not get back soon, so this worker keeps neither a second module nor the bytes.
+  const fetched = await admitModule(pin, { fetch: get });
+  // The store path and a planted wrong label, shown on the evaluator guest, which is 22 KB: fetched and kept, read
+  // back from the store with no fetch to fall back on, and refused under a label that is not its own.
+  const small = { kappa: EVALUATOR_GUEST.kappa, url: `/prism-code/journey/${EVALUATOR_GUEST.file}`, encoding: 'identity' };
+  const keeping = memoryStore();
+  const first = await admitModule(small, { store: keeping, fetch: get });
+  const kept = await admitModule(small, { store: keeping });
   let planted;
-  try { await admitModule({ ...pin, kappa: `blake3:${'0'.repeat(64)}` }, { fetch: through.fetch }); planted = 'ADMITTED'; } catch (error) { planted = `refused: ${error.code}`; }
-  const evaluator = await bytesOf(`/prism-code/journey/${EVALUATOR_GUEST.file}`);
-  // Lean's kernel, from its loader, its bytes and its base library, each admitted by its label. Planted: the kernel
-  // asked for under another label is not opened.
+  try { await admitModule({ ...small, kappa: `blake3:${'0'.repeat(64)}` }, { fetch: get }); planted = 'ADMITTED'; } catch (error) { planted = `refused: ${error.code}`; }
+  const evaluator = await bytesOf(small.url);
+  // Lean's kernel, from its loader, its bytes and its base library, each admitted by its label. Planted: the loader
+  // asked for under another label, with the other two already kept and nothing to fetch from, opens no kernel.
   let prove = null;
   let kernel = null;
   if (pins.kernel) {
     const t = now();
-    const k = await openKernelFrom(pins.kernel, through);
+    const files = memoryStore();
+    const k = await openKernelFrom(pins.kernel, { store: files, fetch: get });
     const openMs = ms(t);
     let wrong;
-    try { await openKernelFrom({ ...pins.kernel, kernel: { ...pins.kernel.kernel, kappa: `blake3:${'0'.repeat(64)}` } }, { fetch: through.fetch }); wrong = 'OPENED'; } catch (error) { wrong = `refused: ${error.code}`; }
+    try { await openKernelFrom({ ...pins.kernel, loader: { ...pins.kernel.loader, kappa: `blake3:${'0'.repeat(64)}` } }, { store: files }); wrong = 'OPENED'; } catch (error) { wrong = `refused: ${error.code}`; }
     prove = kernelProver(k);
     kernel = { openMs, resumed: k.resumed, wrongLabel: wrong, ok: wrong === 'refused: kernel.unavailable' };
   }
@@ -52,7 +57,7 @@ async function start() {
     const backing = await shellStore.bestBacking();
     shell = { kernels, open, store: shellStore, backing, kept: shellStore.openStore(backing, kernels) };
   }
-  return { lexlean: kept.module, evaluator, prove, shell, start: { kernel, fetchHashCompileMs: fetched.ms, fromStoreMs: kept.ms, from: [fetched.from, kept.from], wrongLabel: planted, streamed: typeof WebAssembly.compileStreaming === 'function', backing: shell?.backing.kind ?? null, ok: fetched.from === 'fetch' && kept.from === 'store' && planted === 'refused: lexlean.wasm-mismatch' && (kernel === null || kernel.ok) } };
+  return { lexlean: fetched.module, evaluator, prove, shell, start: { kernel, fetchHashCompileMs: fetched.ms, from: [first.from, kept.from], wrongLabel: planted, streamed: typeof WebAssembly.compileStreaming === 'function', backing: shell?.backing.kind ?? null, ok: fetched.from === 'fetch' && first.from === 'fetch' && kept.from === 'store' && planted === 'refused: lexlean.wasm-mismatch' && (kernel === null || kernel.ok) } };
 }
 
 async function one(name, { lexlean, evaluator, prove, shell }) {
@@ -61,13 +66,13 @@ async function one(name, { lexlean, evaluator, prove, shell }) {
   const stages = [];
   const result = await buildFromFiles({ files, lexlean, evaluator, prove, onStage: (stage) => stages.push([stage, Math.round(now())]) });
   if (!result.ok) return { name, ok: false, stage: result.stage, error: result.message, theorems: result.theorems };
-  // Again with no prover: proving changes no byte of the holo.
-  const again = await buildFromFiles({ files, lexlean, evaluator });
   const statuses = {};
   for (const t of result.theorems ?? []) statuses[t.status] = (statuses[t.status] ?? 0) + 1;
   const proveMs = prove ? stages.find(([s]) => s === 'build')[1] - stages.find(([s]) => s === 'prove')[1] : null;
   const built = result.holo;
-  const row = { name, ok: again.ok && again.holo.label === built.label, buildMs: [result.ms, again.ms], holoBytes: built.bytes.length, label: built.label, vectors: result.vectors, compared: result.compared, proved: result.proved, theorems: statuses, proveMs, expected: listed.expected, sameAsNode: built.label === listed.expected };
+  // One build per app: every run of LexLean is an 86 MB instance, and that proving changes no byte of the holo is
+  // shown by the label being the one Node gives with no prover (`sameAsNode`), and in test/prove-core.test.mjs.
+  const row = { name, ok: true, buildMs: result.ms, holoBytes: built.bytes.length, label: built.label, vectors: result.vectors, compared: result.compared, proved: result.proved, theorems: statuses, proveMs, expected: listed.expected, sameAsNode: built.label === listed.expected };
   row.ok = row.ok && row.sameAsNode && (prove === null || (result.proved === true && result.theorems.length > 0 && result.theorems.every((t) => t.status === 'proved')));
   if (shell) {
     // Kept under its BLAKE3 label, read back, and read again after one byte of it is changed where it is kept.
