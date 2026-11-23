@@ -29,7 +29,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LEXLEAN_WASM, ensureLexleanWasm, lexleanWasmFile } from '../../src/journey/lexlean-wasm.mjs';
 import { ensureKernel, hasKernel, readKernelFile } from '../../src/journey/kernel-store.mjs';
-import { pinnedFile } from '../../src/journey/kappa-store.mjs';
+import { keptFile } from '../../src/journey/kappa-store.mjs';
 import { MODEL_KERNEL_FILES, ensureModelKernel } from '../../src/journey/model-prove.mjs';
 import { EVALUATOR_GUEST } from '../../src/journey/model-guest.mjs';
 import { appDir, startApp } from '../../src/journey/project.mjs';
@@ -69,12 +69,13 @@ await ensureModelKernel();
 mkdirSync(join(site, 'model-kernel'));
 const modelPin = (name) => ({ kappa: MODEL_KERNEL_FILES[name].kappa, url: name, encoding: MODEL_KERNEL_FILES[name].encoding });
 for (const name of Object.keys(MODEL_KERNEL_FILES)) {
-  const kept = process.env.PRISM_MODEL_KERNEL_DIR ? join(process.env.PRISM_MODEL_KERNEL_DIR, name) : pinnedFile(MODEL_KERNEL_FILES[name].kappa);
+  const kept = process.env.PRISM_MODEL_KERNEL_DIR ? join(process.env.PRISM_MODEL_KERNEL_DIR, name) : keptFile(MODEL_KERNEL_FILES[name].kappa);
   cpSync(kept, join(site, 'model-kernel', name));
 }
 writeFileSync(join(site, 'model-kernel', 'pins.json'), JSON.stringify({ loader: modelPin('lean-kernel.mjs'), kernel: modelPin('lean-kernel.wasm.gz'), library: modelPin('base.ndjson.gz') }) + '\n');
 
-// Holospace's library: fetched once from where it is published, or read from PRISM_HOLOSPACE_DIR, and written
+// Holospace's library: fetched once from the release of the commit the pins name, whose address and bytes do not
+// change when Holospace publishes again, or read from PRISM_HOLOSPACE_DIR, and written
 // beside the page only when each file's bytes derive to its pinned label. At run time nothing is fetched from there.
 const holospace = JSON.parse(readFileSync(join(ide, 'tools', 'holospace-pins.json'), 'utf8'));
 for (const pin of holospace.files) {
@@ -82,8 +83,10 @@ for (const pin of holospace.files) {
   let bytes;
   if (local) bytes = new Uint8Array(readFileSync(local));
   else {
-    const response = await fetch(new URL(pin.path, holospace.from));
-    if (!response.ok) throw new Error(`${holospace.from}${pin.path} answered HTTP ${response.status}`);
+    // A release holds its files flat, so a file is asked for by the last part of its path.
+    const address = new URL(pin.path.split('/').pop(), holospace.from);
+    const response = await fetch(address);
+    if (!response.ok) throw new Error(`${address} answered HTTP ${response.status}`);
     bytes = new Uint8Array(await response.arrayBuffer());
   }
   const got = kappa(bytes);

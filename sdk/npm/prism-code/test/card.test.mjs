@@ -5,7 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import test from 'node:test';
 import { LEXLEAN_CARD } from '../src/journey/card.mjs';
 
-const root = new URL('../templates/starters/', import.meta.url);
+const root = new URL('./fixtures/starters/', import.meta.url);
 const sources = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).flatMap((e) =>
   readdirSync(new URL(`${e.name}/src/`, root)).filter((f) => f.endsWith('.lex.tex')).map((f) => readFileSync(new URL(`${e.name}/src/${f}`, root), 'utf8')));
 const theorems = sources.flatMap((s) => [...s.matchAll(/theorem\{[\s\S]*?\n\}/g)].map((m) => m[0]));
@@ -43,4 +43,9 @@ test('the card\'s forms are the starters\': constants, records, fields, comparis
   }
   // As types: the words may appear in a title or a string, never where a type is written.
   assert.doesNotMatch(all, /(result|type): (Boolean|Natural)\b/);
+});
+
+test('the skill reference an agent reads is this card, whole', () => {
+  const reference = readFileSync(new URL('../skill/references/lexlean-1.2.md', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(reference.includes(LEXLEAN_CARD), 'skill/references/lexlean-1.2.md no longer holds the card; write it again from src/journey/card.mjs');
 });
