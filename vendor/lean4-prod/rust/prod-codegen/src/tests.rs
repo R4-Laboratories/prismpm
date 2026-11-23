@@ -648,7 +648,7 @@ fn test_generate_list_param_is_a_slice_and_return_is_a_buffer() {
     let out = generate(ir);
     assert_eq!(
         out,
-        "pub fn digitSum(xs: &[u64]) -> Result<u64, crate::ComputeError> {\n    Ok(match &(xs)[..] {\n        [] => 0,\n        [h, t @ ..] => { let h = h.clone(); core::convert::identity::<u64>(h).checked_add(digitSum(&(t))?).ok_or(crate::ComputeError::AddOverflow)? },\n    })\n}\n\npub fn digits(n: u64, output: &mut [u64]) -> Result<usize, crate::ComputeError> {\n    if (n < 8) { match (output).split_first_mut() { None => Err(crate::ComputeError::OutputTooSmall), Some((__head0, __rest0)) => { *__head0 = n; let __len0 = Ok::<usize, crate::ComputeError>(0)?; Ok(__len0 + 1) } } } else { match (output).split_first_mut() { None => Err(crate::ComputeError::OutputTooSmall), Some((__head0, __rest0)) => { *__head0 = match (core::convert::identity::<u64>(n), core::convert::identity::<u64>(8)) { (__left, 0) => __left, (__left, __right) => __left % __right }; let __len0 = digits(match (core::convert::identity::<u64>(n), core::convert::identity::<u64>(8)) { (__left, 0) => 0, (__left, __right) => __left / __right }, __rest0)?; Ok(__len0 + 1) } } }\n}\n\n"
+        "pub fn digitSum(xs: &[u64]) -> Result<u64, crate::ComputeError> {\n    Ok(match &(xs)[..] {\n        [] => 0,\n        [h, t @ ..] => { let h = h.clone(); core::convert::identity::<u64>(h).checked_add(digitSum(&(t))?).ok_or(crate::ComputeError::AddOverflow)? },\n    })\n}\n\npub fn digits(mut n: u64, output: &mut [u64]) -> Result<usize, crate::ComputeError> {\n    let mut __prod_written = 0usize; loop { let __prod_length = { if (n < 8) { match (&mut output[__prod_written..]).split_first_mut() { None => Err(crate::ComputeError::OutputTooSmall), Some((__head0, __rest0)) => { *__head0 = n; let __len0 = Ok::<usize, crate::ComputeError>(0)?; Ok(__len0 + 1) } } } else { match (&mut output[__prod_written..]).split_first_mut() { None => Err::<usize, crate::ComputeError>(crate::ComputeError::OutputTooSmall), Some((__head0, _)) => { *__head0 = match (core::convert::identity::<u64>(n), core::convert::identity::<u64>(8)) { (__left, 0) => __left, (__left, __right) => __left % __right }; { (n,) = (match (core::convert::identity::<u64>(n), core::convert::identity::<u64>(8)) { (__left, 0) => 0, (__left, __right) => __left / __right },); __prod_written += 1; continue; } } } } }?; return Ok(__prod_written + __prod_length); }\n}\n\n"
     );
 }
 
@@ -679,7 +679,7 @@ fn test_generate_list_builder_resolves_anf_let_bindings() {
     let out = generate(ir);
     assert_eq!(
         out,
-        "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub struct Instance {\n    pub q: u64,\n    pub T: u64,\n    pub O: u64,\n}\n\npub fn digits(fuel: u64, n: u64, i: crate::Instance, output: &mut [u64]) -> Result<usize, crate::ComputeError> {\n    match fuel {\n        0 => Ok::<usize, crate::ComputeError>(0),\n        _ => { let n_25 = (fuel).saturating_sub(1); { let _x_47 = (i).O; if (n < _x_47) { match (output).split_first_mut() { None => Err(crate::ComputeError::OutputTooSmall), Some((__head0, __rest0)) => { *__head0 = n; let __len0 = Ok::<usize, crate::ComputeError>(0)?; Ok(__len0 + 1) } } } else { { let _x_50 = match (core::convert::identity::<u64>(n), core::convert::identity::<u64>(_x_47)) { (__left, 0) => __left, (__left, __right) => __left % __right }; { let _x_51 = match (core::convert::identity::<u64>(n), core::convert::identity::<u64>(_x_47)) { (__left, 0) => 0, (__left, __right) => __left / __right }; match (output).split_first_mut() { None => Err(crate::ComputeError::OutputTooSmall), Some((__head0, __rest0)) => { *__head0 = _x_50; let __len0 = digits(n_25, _x_51, i, __rest0)?; Ok(__len0 + 1) } } } } } } },\n    }\n}\n\n"
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub struct Instance {\n    pub q: u64,\n    pub T: u64,\n    pub O: u64,\n}\n\npub fn digits(mut fuel: u64, mut n: u64, i: crate::Instance, output: &mut [u64]) -> Result<usize, crate::ComputeError> {\n    let mut __prod_written = 0usize; loop { let __prod_length = { match fuel {\n        0 => Ok::<usize, crate::ComputeError>(0),\n        _ => { let n_25 = (fuel).saturating_sub(1); { let _x_47 = (i).O; if (n < _x_47) { match (&mut output[__prod_written..]).split_first_mut() { None => Err(crate::ComputeError::OutputTooSmall), Some((__head0, __rest0)) => { *__head0 = n; let __len0 = Ok::<usize, crate::ComputeError>(0)?; Ok(__len0 + 1) } } } else { { let _x_50 = match (core::convert::identity::<u64>(n), core::convert::identity::<u64>(_x_47)) { (__left, 0) => __left, (__left, __right) => __left % __right }; { let _x_51 = match (core::convert::identity::<u64>(n), core::convert::identity::<u64>(_x_47)) { (__left, 0) => 0, (__left, __right) => __left / __right }; match (&mut output[__prod_written..]).split_first_mut() { None => Err::<usize, crate::ComputeError>(crate::ComputeError::OutputTooSmall), Some((__head0, _)) => { *__head0 = _x_50; { (fuel, n,) = (n_25, _x_51,); __prod_written += 1; continue; } } } } } } } },\n    } }?; return Ok(__prod_written + __prod_length); }\n}\n\n"
     );
 }
 
@@ -818,7 +818,7 @@ fn main() {
     // 541 is 1035 in base 8.
     assert_eq!(sumDigits(541), Ok(9));
     assert_eq!(sumDigits(0), Ok(0));
-    // 16 is the initial capacity: 17, 100 and 1000 take the growth path.
+    // Lists shorter and longer than any small initial capacity.
     for n in [0u64, 1, 2, 15, 16, 17, 100, 1000] {
         let list: Vec<u64> = (0..n).rev().collect();
         let total: u64 = list.iter().sum();
@@ -908,12 +908,16 @@ fn compile_and_run(label: &str, generated: &str, main: &str) -> String {
 #[test]
 fn test_list_intermediates_are_materialized_and_execute() {
     let out = generate(&probe_602(INTERMEDIATES));
-    // A bounded, growing Vec: 16 zeroes first, checked doubling after.
-    assert!(out.contains("alloc::vec![0; 16]"), "{out}");
-    assert!(out.contains("alloc::vec![false; 16]"), "{out}");
+    // One call of the builder's Vec-writing twin, into an empty Vec.
     assert!(
-        out.contains("__prod_list.len().checked_mul(2).ok_or(crate::ComputeError::MulOverflow)?")
+        out.contains("let mut __prod_list: alloc::vec::Vec<u64> = alloc::vec::Vec::new(); __prod_push_5_build(n, &mut __prod_list)?; __prod_list"),
+        "{out}"
     );
+    assert!(
+        out.contains("fn __prod_push_5_flags(mut n: u64, output: &mut alloc::vec::Vec<bool>)"),
+        "{out}"
+    );
+    assert!(!out.contains("checked_mul(2)"), "{out}");
     // Every materializing consumer is fallible.
     for consumer in [
         "sumDigits",
@@ -939,7 +943,7 @@ fn test_list_intermediates_are_materialized_and_execute() {
     );
     // A builder-mode let that an operand reads is a real local.
     assert!(
-        out.contains("{ let _x_1 = &({ let __prod_materialize"),
+        out.contains("{ let _x_1 = &({ let mut __prod_list"),
         "{out}"
     );
     assert_eq!(

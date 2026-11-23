@@ -477,10 +477,13 @@ is a limit, and executable acceptance establishes sufficiency for the corpus.
 A generated definition that materializes a list intermediate allocates it
 within this cap. A list intermediate is a call to a list-returning definition
 whose result is used other than as the caller's own list result. The
-intermediate starts as a zero-filled `Vec` of 16 elements and doubles on
-`OutputTooSmall`. The bump allocator never reuses abandoned buffers, so an
-intermediate of n elements can take about twice the space of its final
-buffer. Exceeding the cap traps; it is not a `ComputeError`.
+builder's Vec-writing twin pushes each element onto an empty `Vec` once, and
+the `Vec` grows by its own doubling. The bump allocator never reuses abandoned
+buffers, so an intermediate of n elements can take about twice the space of
+its final buffer. Exceeding the cap traps; it is not a `ComputeError`.
+A list builder whose self-calls are cons tails, and a self-tail definition
+that walks a list parameter's tail, run as loops, so their stack use does not
+grow with the list.
 
 The text View transports strictly encode UTF-8 requests and display strictly
 decoded UTF-8 responses, with byte limits derived from the application.
@@ -1151,8 +1154,7 @@ the Core-Wasm guest), it is fallible, and it makes no allocation-free claim.
 The allocation-free claims cover only definitions that do not materialize.
 Those claims are the validator roots of `model/runtime-roots.toml`, `EX-03`
 and the validator probe intervals above. A root that materializes fails the
-probe; it does not extend the claim. Doubling the intermediate's capacity is
-checked, and overflow is `MulOverflow`. An element type with no known zero is
+probe; it does not extend the claim. An element type with no known zero is
 refused at generation with `UnsupportedList`. The types with a known zero are
 `Nat`, the fixed-width integers and `Bool`.
 

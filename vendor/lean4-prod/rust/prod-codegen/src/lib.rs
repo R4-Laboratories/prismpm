@@ -44,16 +44,29 @@
 //!
 //! A call to a list builder anywhere other than the caller's own builder
 //! result (an argument, a value-position `let`, a `cases` scrutinee, or a
-//! builder-mode `let` that an operand reads) is materialized: a zero-filled
-//! `alloc::vec::Vec` of 16 elements is offered to the builder, doubled
-//! (checked, `MulOverflow`) on `OutputTooSmall`, and truncated to the written
-//! length. It is lent on as `&(..)[..]`, or handed over as the `Vec` in an
-//! owned position. Only element types with a known zero (Nat, fixed-width
-//! integers, Bool) are supported; others report [`Error::UnsupportedList`].
-//! A materializing definition allocates and is always fallible; it makes no
-//! allocation-free claim. Self-tail loops are kept: a back edge never carries
-//! a borrow of an iteration's materialized list.
-//! Definitions that do not materialize render exactly as before.
+//! builder-mode `let` that an operand reads) is materialized. The builder's
+//! Vec-writing twin (`__prod_push_<len>_<name>`, the same body pushing each
+//! element onto `output: &mut Vec<T>`) is called once with an empty
+//! `alloc::vec::Vec`, so the builder's work is done exactly once. The result
+//! is lent on as `&(..)[..]`, or handed over as the `Vec` in an owned
+//! position. Twins are emitted after the definitions, only for builders a
+//! materialization reaches. Only element types with a known zero (Nat,
+//! fixed-width integers, Bool) are materialized; others report
+//! [`Error::UnsupportedList`]. A materializing definition allocates and is
+//! always fallible; it makes no allocation-free claim.
+//!
+//! ## Loops
+//!
+//! A list builder whose builder-position self-calls are all cons tails
+//! (`cons h (f args)`, directly or through `let`-bound names) or the whole
+//! result renders as a loop: the self-call becomes a back edge that rebinds
+//! the changed formals and advances the written count, so stack use does not
+//! grow with the list. It writes exactly what the recursion wrote, in the same
+//! order, with the same result at every buffer size. A borrowed list formal
+//! may be rebound only to a tail of itself (`[h, t @ ..]`), which borrows the
+//! caller's list. Self-tail value definitions follow the same rule, so a
+//! consumer walking a list's tail is a loop too. Any other builder keeps its
+//! recursive rendering.
 //!
 //! ## Error contract: fallibility is precise, not uniform
 //!
@@ -563,11 +576,55 @@ pub fn generate_module(module: &Module) -> Result<String, Error> {
         out.push_str(&generate_type_decl(decl, &table)?);
         out.push('\n');
     }
-    for def in &module.definitions {
-        out.push_str(&generate_def_in(def, &module.definitions, &shapes, &table)?);
+    out.push_str(&generate_definitions(&module.definitions, &shapes, &table)?);
+    Ok(out)
+}
+
+/// Render every definition, then the Vec-writing twin of each list builder
+/// that a materialization needs. Twins follow the definitions, in the order
+/// they are first needed, so a module that materializes nothing renders
+/// exactly as it did before twins existed.
+fn generate_definitions<'m>(
+    definitions: &'m [Definition],
+    shapes: &Signatures<'m>,
+    table: &TypeTable<'m>,
+) -> Result<String, Error> {
+    let twins = core::cell::RefCell::new(BTreeSet::new());
+    let mut out = String::new();
+    for def in definitions {
+        out.push_str(&generate_def_in(
+            def,
+            definitions,
+            shapes,
+            table,
+            &twins,
+            false,
+        )?);
         out.push('\n');
     }
-    Ok(out)
+    let mut emitted = BTreeSet::new();
+    loop {
+        let pending: Vec<String> = twins.borrow().difference(&emitted).cloned().collect();
+        if pending.is_empty() {
+            return Ok(out);
+        }
+        for name in pending {
+            let def = definitions
+                .iter()
+                .find(|definition| definition.name == name)
+                .ok_or_else(|| Error::UnresolvedCall(name.clone()))?;
+            out.push_str(&generate_def_in(
+                def,
+                definitions,
+                shapes,
+                table,
+                &twins,
+                true,
+            )?);
+            out.push('\n');
+            emitted.insert(name);
+        }
+    }
 }
 
 /// Render a single definition as a `pub fn`.
@@ -579,7 +636,10 @@ pub fn generate_module(module: &Module) -> Result<String, Error> {
 pub fn generate_def(def: &Definition) -> Result<String, Error> {
     let one = core::slice::from_ref(def);
     let table: TypeTable = BTreeMap::new();
-    generate_def_in(def, one, &signatures(one), &table)
+    let mut out = generate_definitions(one, &signatures(one), &table)?;
+    // A single definition is rendered without the module's trailing newline.
+    out.pop();
+    Ok(out)
 }
 
 /// Compute every definition's [`Shape`] as a least fixpoint over the call
@@ -1409,6 +1469,8 @@ fn generate_def_in<'m>(
     definitions: &'m [Definition],
     shapes: &Signatures<'m>,
     table: &TypeTable<'m>,
+    twins: &core::cell::RefCell<BTreeSet<String>>,
+    twin: bool,
 ) -> Result<String, Error> {
     // Ownership and inline-value tables are keyed by local name. Preserve
     // lexical scopes at the public IR boundary before building those tables.
@@ -1442,14 +1504,22 @@ fn generate_def_in<'m>(
         .unwrap_or(Shape::Value);
     let returns_copy = copy_type(&def.ret, table, &mut BTreeSet::new());
     let helper = !owned_parameters.is_empty() || needs_borrowed_helper(def, table);
-    let generated_name = if !owned_parameters.is_empty() {
+    if twin && shape != Shape::Buffer {
+        return Err(Error::UnsupportedList(format!(
+            "`{}` is not a list builder, so it has no Vec-writing twin",
+            def.name
+        )));
+    }
+    let generated_name = if twin {
+        push_twin_name(&def.name, definitions)
+    } else if !owned_parameters.is_empty() {
         owned_helper_name(def, definitions)
     } else if helper {
         borrowed_helper_name(def, definitions)
     } else {
         rust_ident(&def.name)
     };
-    let visibility = if helper { "" } else { "pub " };
+    let visibility = if helper || twin { "" } else { "pub " };
     let borrowed_return = returns_borrowed_projection(def, table);
     // Materializing definitions keep their loops: the plan already refuses a
     // back edge that changes a borrowed (slice) formal, and an owned formal
@@ -1488,28 +1558,18 @@ fn generate_def_in<'m>(
         movable_projections,
         eager_bindings,
         materialized: core::cell::RefCell::new(BTreeSet::new()),
+        push: twin,
+        twins,
+        builder_loop: BuilderLoop::default(),
+        list_tails: list_tail_binders(def),
     };
-
-    let mut params = String::new();
-    for (i, (name, ty)) in def.params.iter().enumerate() {
-        if i > 0 {
-            params.push_str(", ");
-        }
-        params.push_str(&format!(
-            "{}{}: {}",
-            if tail_plan.as_ref().is_some_and(|plan| plan.mutates(i)) {
-                "mut "
-            } else {
-                ""
-            },
-            rust_local_ident(name),
-            param_type_to_rust(
-                ty,
-                table,
-                !owned_parameters.contains(&i)
-                    && internal_borrowed_parameter(ty, table, returns_copy),
-            )?
-        ));
+    let mut parameter_types = Vec::with_capacity(def.params.len());
+    for (i, (_, ty)) in def.params.iter().enumerate() {
+        parameter_types.push(param_type_to_rust(
+            ty,
+            table,
+            !owned_parameters.contains(&i) && internal_borrowed_parameter(ty, table, returns_copy),
+        )?);
     }
     check_named_type(&def.ret, table)?;
     let return_type = if borrowed_return {
@@ -1517,6 +1577,34 @@ fn generate_def_in<'m>(
     } else {
         type_to_rust(&def.ret)?
     };
+    // A list builder renders its body before its signature: a loop decides
+    // which formals its back edges rebind.
+    let builder = if shape == Shape::Buffer {
+        type_to_rust(list_element(&def.ret)?)?;
+        Some(renderer.render_builder_body(&def.body)?)
+    } else {
+        None
+    };
+    let mut params = String::new();
+    for (i, ((name, _), ty)) in def.params.iter().zip(&parameter_types).enumerate() {
+        if i > 0 {
+            params.push_str(", ");
+        }
+        params.push_str(&format!(
+            "{}{}: {}",
+            if tail_plan.as_ref().is_some_and(|plan| plan.mutates(i))
+                || builder
+                    .as_ref()
+                    .is_some_and(|(_, changed)| changed.get(i) == Some(&true))
+            {
+                "mut "
+            } else {
+                ""
+            },
+            rust_local_ident(name),
+            ty
+        ));
+    }
 
     let implementation = match shape {
         Shape::StaticList => {
@@ -1542,15 +1630,15 @@ fn generate_def_in<'m>(
             if !params.is_empty() {
                 params.push_str(", ");
             }
-            params.push_str(&format!("output: &mut [{}]", type_to_rust(elem)?));
-            let body = renderer.render(
-                &def.body,
-                &Mode::Builder {
-                    out: "output",
-                    env: &[],
-                    depth: 0,
-                },
-            )?;
+            if twin {
+                params.push_str(&format!(
+                    "output: &mut alloc::vec::Vec<{}>",
+                    type_to_rust(elem)?
+                ));
+            } else {
+                params.push_str(&format!("output: &mut [{}]", type_to_rust(elem)?));
+            }
+            let body = builder.map(|(body, _)| body).unwrap_or_default();
             Ok(format!(
                 "{visibility}fn {}({}) -> Result<usize, crate::ComputeError> {{\n    {}\n}}\n",
                 generated_name, params, body
@@ -1589,7 +1677,7 @@ fn generate_def_in<'m>(
         }
     }?;
 
-    if !helper {
+    if !helper || twin {
         return Ok(implementation);
     }
 
@@ -1837,13 +1925,61 @@ fn list_element(ty: &Type) -> Result<&Type, Error> {
     }
 }
 
-/// Elements in the first buffer a materialized list intermediate offers its
-/// builder. Each `OutputTooSmall` doubles it, so a list of `n` elements is
-/// retried at most `log2(n / 16) + 1` times.
-const MATERIALIZED_LIST_INITIAL_CAPACITY: usize = 16;
+/// The Vec-writing twin of a list builder: the same body, pushing each element
+/// onto `output: &mut Vec<T>` instead of writing a caller's slice. A
+/// materialization calls it once. Prefix-free, like the owned helper names.
+fn push_twin_name(name: &str, definitions: &[Definition]) -> String {
+    let mut candidate = format!("__prod_push_{}_{}", name.len(), name);
+    while definitions.iter().any(|row| row.name == candidate) {
+        candidate.push('_');
+    }
+    candidate
+}
 
-/// The value that fills a materialized buffer before its builder writes it.
-/// Only element types with a known zero can be materialized.
+/// Sub-slice binders of list parameters: in `cases xs .. (List.cons h t)`
+/// on a list parameter `xs`, `t` is a tail of `xs` and lives as long as `xs`
+/// does, so a loop may rebind `xs` to it. Binders are unique after
+/// normalization. Maps the binder to the parameter's index.
+fn list_tail_binders(definition: &Definition) -> BTreeMap<String, usize> {
+    fn walk(expr: &Expr, params: &[(String, Type)], out: &mut BTreeMap<String, usize>) {
+        if let Expr::Match { scrut, alts, .. } = expr {
+            if let Expr::Var(name) = scrut.as_ref() {
+                if let Some(index) = params
+                    .iter()
+                    .position(|(param, ty)| param == name && matches!(ty, Type::List(_)))
+                {
+                    for alt in alts {
+                        if alt.ctor == "List.cons" && alt.binders.len() == 2 {
+                            out.insert(alt.binders[1].clone(), index);
+                        }
+                    }
+                }
+            }
+        }
+        for child in expr.children() {
+            walk(child, params, out);
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(&definition.body, &definition.params, &mut out);
+    out
+}
+
+/// Loop lowering of one list builder: a builder-position self-call becomes a
+/// back edge (`continue`) instead of a recursive call into the remaining
+/// buffer. Set while one attempt renders; a refused back edge falls back to
+/// the recursive rendering, byte for byte.
+#[derive(Default)]
+struct BuilderLoop {
+    active: core::cell::Cell<bool>,
+    refused: core::cell::Cell<bool>,
+    stepped: core::cell::Cell<bool>,
+    changed: core::cell::RefCell<Vec<bool>>,
+}
+
+/// The element types a list intermediate may have: those with a known zero.
+/// This is the scope set for materialization (2026-11-22); the Vec-writing
+/// twin itself needs no zero.
 fn element_zero(ty: &Type) -> Option<&'static str> {
     match ty {
         Type::Nat
@@ -2043,6 +2179,15 @@ struct Renderer<'s, 'm> {
     /// an owned `Vec`. Binders are alpha-unique after normalization, so one
     /// set serves every scope; it grows as `let`s are rendered.
     materialized: core::cell::RefCell<BTreeSet<String>>,
+    /// Rendering the Vec-writing twin: builder leaves push onto `output`.
+    push: bool,
+    /// List builders whose twins this module must emit, shared by every
+    /// definition of the module.
+    twins: &'s core::cell::RefCell<BTreeSet<String>>,
+    /// Loop lowering state of this list builder.
+    builder_loop: BuilderLoop,
+    /// Sub-slice binders of list parameters ([`list_tail_binders`]).
+    list_tails: BTreeMap<String, usize>,
 }
 
 impl<'m> Renderer<'_, 'm> {
@@ -2321,12 +2466,11 @@ impl<'m> Renderer<'_, 'm> {
     /// Materialize a call to a list builder as an owned `Vec`.
     ///
     /// Why: a list builder writes into a caller buffer, so its result has no
-    /// storage of its own; an intermediate list needs some. How: offer the
-    /// builder a zero-filled buffer of [`MATERIALIZED_LIST_INITIAL_CAPACITY`]
-    /// elements, double it (checked) on `OutputTooSmall`, and keep the
-    /// written prefix. The arguments are evaluated once, as for any call, and
-    /// bound to typed closure parameters so a retry re-reads them, never
-    /// re-evaluates them. What: a block of type `alloc::vec::Vec<T>`.
+    /// storage of its own; an intermediate list needs some. How: call the
+    /// builder's Vec-writing twin once with an empty `Vec`; the twin pushes
+    /// each element, so the builder's work is done exactly once, with the
+    /// `Vec`'s own growth. The arguments are evaluated once, as for any call.
+    /// What: a block of type `alloc::vec::Vec<T>`.
     fn materialize(&self, name: &str, args: &'m [Expr]) -> Result<String, Error> {
         let definition = self
             .definitions
@@ -2336,44 +2480,149 @@ impl<'m> Renderer<'_, 'm> {
         // Argument errors come first, as they did before materialization.
         let arguments = self.render_call_args(name, args)?;
         let element = list_element(&definition.ret)?;
-        let zero = element_zero(element).ok_or_else(|| {
-            Error::UnsupportedList(format!(
+        if element_zero(element).is_none() {
+            return Err(Error::UnsupportedList(format!(
                 "`{}` uses the list returned by `{}` as an intermediate value; \
                  materializing it needs a zero value of its element type {:?}, and no zero value is known for that type",
                 self.definition, name, element
-            ))
-        })?;
-        let element = type_to_rust(element)?;
-        let owned = owned_accumulators::parameters(definition, self.types);
-        let returns_copy = copy_type(&definition.ret, self.types, &mut BTreeSet::new());
-        let mut parameters = Vec::with_capacity(definition.params.len());
-        let mut forwarded = Vec::with_capacity(definition.params.len() + 1);
-        for (index, (_, ty)) in definition.params.iter().enumerate() {
-            let borrowed = !owned.contains(&index)
-                && internal_borrowed_parameter(ty, self.types, returns_copy);
-            let local = format!("__prod_argument_{index}");
-            parameters.push(format!(
-                "{local}: {}",
-                param_type_to_rust(ty, self.types, borrowed)?
-            ));
-            // References and Copy values can be passed on every attempt; an
-            // owned non-Copy argument is cloned so a retry still has it.
-            forwarded.push(
-                if borrowed || copy_type(ty, self.types, &mut BTreeSet::new()) {
-                    local
-                } else {
-                    format!("core::clone::Clone::clone(&{local})")
-                },
-            );
+            )));
         }
-        forwarded.push(String::from("&mut __prod_list[..]"));
+        let element = type_to_rust(element)?;
         Ok(format!(
-            "{{ let __prod_materialize = |{}| -> Result<alloc::vec::Vec<{element}>, crate::ComputeError> {{ let mut __prod_list: alloc::vec::Vec<{element}> = alloc::vec![{zero}; {MATERIALIZED_LIST_INITIAL_CAPACITY}]; loop {{ match {}({}) {{ Ok(__prod_length) => {{ __prod_list.truncate(__prod_length); return Ok(__prod_list); }} Err(crate::ComputeError::OutputTooSmall) => {{ let __prod_capacity = __prod_list.len().checked_mul(2).ok_or(crate::ComputeError::MulOverflow)?; __prod_list.resize(__prod_capacity, {zero}); }} Err(__prod_error) => return Err(__prod_error), }} }} }}; __prod_materialize({})? }}",
-            parameters.join(", "),
-            self.call_name(name),
-            forwarded.join(", "),
-            arguments.join(", ")
+            "{{ let mut __prod_list: alloc::vec::Vec<{element}> = alloc::vec::Vec::new(); {}({}&mut __prod_list)?; __prod_list }}",
+            self.twin(name),
+            arguments
+                .iter()
+                .map(|argument| format!("{argument}, "))
+                .collect::<String>()
         ))
+    }
+
+    /// The name of a list builder's Vec-writing twin, recording that the
+    /// module must emit it.
+    fn twin(&self, name: &str) -> String {
+        self.twins.borrow_mut().insert(String::from(name));
+        push_twin_name(name, self.definitions)
+    }
+
+    /// Render a list builder's body. A builder whose builder-position
+    /// self-calls can all become back edges renders as a loop, so its stack
+    /// depth does not grow with the list; any other builder renders exactly
+    /// as before. Returns the body and the formals its back edges rebind.
+    fn render_builder_body(&self, body: &'m Expr) -> Result<(String, Vec<bool>), Error> {
+        let plan = &self.builder_loop;
+        plan.active.set(true);
+        plan.refused.set(false);
+        plan.stepped.set(false);
+        *plan.changed.borrow_mut() = alloc::vec![false; self.params.len()];
+        let out = if self.push {
+            "output"
+        } else {
+            "&mut output[__prod_written..]"
+        };
+        let attempt = self.render(
+            body,
+            &Mode::Builder {
+                out,
+                env: &[],
+                depth: 0,
+            },
+        );
+        plan.active.set(false);
+        if let Ok(text) = attempt {
+            if plan.stepped.get() && !plan.refused.get() {
+                let changed = plan.changed.borrow().clone();
+                let text = if self.push {
+                    format!("loop {{ return {text}; }}")
+                } else {
+                    format!(
+                        "let mut __prod_written = 0usize; loop {{ let __prod_length = {{ {text} }}?; return Ok(__prod_written + __prod_length); }}"
+                    )
+                };
+                return Ok((text, changed));
+            }
+        }
+        let text = self.render(
+            body,
+            &Mode::Builder {
+                out: "output",
+                env: &[],
+                depth: 0,
+            },
+        )?;
+        Ok((text, alloc::vec![false; self.params.len()]))
+    }
+
+    /// During a loop attempt, the arguments of a cons tail that is this
+    /// builder's own call, directly or through `let`-bound names.
+    fn back_edge_tail(&self, tail: &'m Expr, env: &[(&'m str, &'m Expr)]) -> Option<&'m [Expr]> {
+        if !self.builder_loop.active.get() {
+            return None;
+        }
+        match tail {
+            Expr::Call(name, args) if name == self.definition => Some(args),
+            Expr::Var(name) => lookup(env, name).and_then(|bound| self.back_edge_tail(bound, env)),
+            _ => None,
+        }
+    }
+
+    /// A builder-position self-call during a loop attempt: write nothing more,
+    /// rebind the changed formals and take the back edge. The heads of the
+    /// `depth` enclosing cons cells are already written, so the written count
+    /// advances by `depth`. A borrowed formal may only be rebound to a tail
+    /// of itself; anything else refuses the loop.
+    fn back_edge(&self, args: &'m [Expr], depth: usize) -> Result<String, Error> {
+        let plan = &self.builder_loop;
+        if args.len() != self.params.len() {
+            plan.refused.set(true);
+            return Ok(String::new());
+        }
+        let rendered = self.render_call_args(self.definition, args)?;
+        let definition = self
+            .definitions
+            .iter()
+            .find(|definition| definition.name == self.definition);
+        let owned = definition
+            .map(|definition| owned_accumulators::parameters(definition, self.types))
+            .unwrap_or_default();
+        let mut formals = Vec::new();
+        let mut values = Vec::new();
+        for (index, (((formal, ty), argument), value)) in
+            self.params.iter().zip(args).zip(rendered).enumerate()
+        {
+            if matches!(argument, Expr::Var(name) if name == formal) {
+                continue;
+            }
+            let borrowed =
+                !owned.contains(&index) && internal_borrowed_parameter(ty, self.types, false);
+            let value = match argument {
+                Expr::Var(tail) if borrowed && self.list_tails.get(tail) == Some(&index) => {
+                    rust_local_ident(tail)
+                }
+                _ if borrowed => {
+                    plan.refused.set(true);
+                    return Ok(String::new());
+                }
+                _ => value,
+            };
+            plan.changed.borrow_mut()[index] = true;
+            formals.push(rust_local_ident(formal));
+            values.push(value);
+        }
+        plan.stepped.set(true);
+        let mut out = String::from("{ ");
+        if !formals.is_empty() {
+            out.push_str(&format!(
+                "({},) = ({},); ",
+                formals.join(", "),
+                values.join(", ")
+            ));
+        }
+        if !self.push && depth > 0 {
+            out.push_str(&format!("__prod_written += {depth}; "));
+        }
+        out.push_str("continue; }");
+        Ok(out)
     }
 
     /// Whether an expression reads a local bound to a materialized slice.
@@ -2735,6 +2984,11 @@ impl<'m> Renderer<'_, 'm> {
                         }) =>
                     {
                         let source = rust_local_ident(name);
+                        if self.push {
+                            return Ok(format!(
+                                "{{ ({out}).extend_from_slice({source}); Ok::<usize, crate::ComputeError>({source}.len()) }}"
+                            ));
+                        }
                         Ok(format!(
                             "if {source}.len() > ({out}).len() {{ Err(crate::ComputeError::OutputTooSmall) }} else {{ let __len = {source}.len(); ({out})[..__len].copy_from_slice({source}); Ok(__len) }}"
                         ))
@@ -2762,8 +3016,20 @@ impl<'m> Renderer<'_, 'm> {
                     // a slice, so `&[T]` parameters and slice patterns apply.
                     return Ok(format!("&({})[..]", self.materialize(name, args)?));
                 }
+                if let Mode::Builder { depth, .. } = mode {
+                    if self.builder_loop.active.get()
+                        && name == self.definition
+                        && self.shape_of(name) == Some(Shape::Buffer)
+                    {
+                        return self.back_edge(args, *depth);
+                    }
+                }
                 let rendered = self.render_call_args(name, args)?;
-                let call_name = self.call_name(name);
+                let call_name = if self.push && self.shape_of(name) == Some(Shape::Buffer) {
+                    self.twin(name)
+                } else {
+                    self.call_name(name)
+                };
                 match (mode, self.shape_of(name)) {
                     (Mode::Builder { out, .. }, Some(Shape::Buffer)) => {
                         // The callee writes straight into our remaining buffer
@@ -2801,6 +3067,11 @@ impl<'m> Renderer<'_, 'm> {
                     unreachable!()
                 };
                 let source = self.value(expr)?;
+                if self.push {
+                    return Ok(format!(
+                        "{{ let __source = &({source}); ({out}).extend_from_slice(__source); Ok::<usize, crate::ComputeError>(__source.len()) }}"
+                    ));
+                }
                 Ok(format!(
                     "{{ let __source = &({source}); if __source.len() > ({out}).len() {{ Err(crate::ComputeError::OutputTooSmall) }} else {{ let __len = __source.len(); ({out})[..__len].clone_from_slice(__source); Ok(__len) }} }}"
                 ))
@@ -3180,6 +3451,31 @@ impl<'m> Renderer<'_, 'm> {
         depth: usize,
     ) -> Result<String, Error> {
         let head = self.value(head)?;
+        // A tail that is this builder's own call is a back edge: write the
+        // head, then rebind and continue. It is no value, so no `?` follows it.
+        if let Some(args) = self.back_edge_tail(tail, env) {
+            let step = self.back_edge(args, depth + 1)?;
+            return Ok(if self.push {
+                format!("{{ ({out}).push({head}); {step} }}")
+            } else {
+                format!(
+                    "match ({out}).split_first_mut() {{ None => Err::<usize, crate::ComputeError>(crate::ComputeError::OutputTooSmall), Some((__head{depth}, _)) => {{ *__head{depth} = {head}; {step} }} }}"
+                )
+            });
+        }
+        if self.push {
+            // A twin's result is only success or an error, so a cons cell
+            // pushes its head and hands on its tail.
+            let rest = self.render(
+                tail,
+                &Mode::Builder {
+                    out,
+                    env,
+                    depth: depth + 1,
+                },
+            )?;
+            return Ok(format!("{{ ({out}).push({head}); {rest} }}"));
+        }
         let (slot, rest_buf) = (format!("__head{}", depth), format!("__rest{}", depth));
         let rest = self.render(
             tail,

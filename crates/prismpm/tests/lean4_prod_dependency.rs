@@ -128,7 +128,7 @@ fn lean4_prod_dependency_record_and_checksums_are_valid() {
         (
             "vendor/lean4-prod/rust/MANIFEST.sha256",
             (
-                "71b7f85e13e110d086f984008ae40dec397edc0b37e87130fc2c7f44e25e1524",
+                "460dbf6e20615c3a1d2a398c1fe7d9dc8212350641364d650e6b2b764013e6f5",
                 Some("vendor/lean4-prod/rust"),
             ),
         ),
@@ -142,7 +142,7 @@ fn lean4_prod_dependency_record_and_checksums_are_valid() {
         (
             "vendor/lean4-prod/crates/prod-codegen-0.1.0.crate",
             (
-                "47512e562904d69fc65df5cb6f3e2bedebb2271498d1ae645740f46bb54ab134",
+                "adf9019a296d91270e45f9bdc8c0383995a6ec41c92810f205b98d14917a301f",
                 None,
             ),
         ),

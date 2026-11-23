@@ -98,9 +98,9 @@ for Lean 4.32.1.
 
 Vendored release artifacts and tree manifests are locked to immutable SHA-256 digests:
 - `vendor/lean4-prod/lean.tar`: `b1e282a8b41d8ce6172db40d73ded55e7d9db39b9145c3f5bbc160ce6c74100d`
-- `vendor/lean4-prod/rust/MANIFEST.sha256`: `71b7f85e13e110d086f984008ae40dec397edc0b37e87130fc2c7f44e25e1524`
+- `vendor/lean4-prod/rust/MANIFEST.sha256`: `460dbf6e20615c3a1d2a398c1fe7d9dc8212350641364d650e6b2b764013e6f5`
 - `vendor/lean4-prod/crates/prod-alloc-counter-0.1.0.crate`: `3072374800280030ab1f03db059676f93d7f3d62df431895e32fe8c9eae8229e`
-- `vendor/lean4-prod/crates/prod-codegen-0.1.0.crate`: `47512e562904d69fc65df5cb6f3e2bedebb2271498d1ae645740f46bb54ab134`
+- `vendor/lean4-prod/crates/prod-codegen-0.1.0.crate`: `adf9019a296d91270e45f9bdc8c0383995a6ec41c92810f205b98d14917a301f`
 - `vendor/lean4-prod/crates/prod-ir-0.1.0.crate`: `7cffc0251ee01ce97debe304a41a4e28f6be94ba41691fac1993c811919cdc21`
 
 Because `afflom/lean4-prod` has issues disabled, dependency tracking and closure evidence
