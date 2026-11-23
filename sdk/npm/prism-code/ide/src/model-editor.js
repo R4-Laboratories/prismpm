@@ -356,8 +356,17 @@ let onBuildStage = null;
 let liveNow = null;
 let buildNow = null; // the terminal's build: the page's own, so what it builds is what is shown and can be pushed
 let verifyNow = null;
-let liveJudge = null;
-let liveShow = null;
+// Builds have a worker of their own, with its own LexLean and its own kernel. The judging of an edit (the marks in the
+// editor) is asked of the other one, so it never waits behind a build of the edit before it: a build makes the holo
+// and runs every example through it, which in a slow browser is seconds.
+let builderWorker = null;
+const builder = () => {
+  if (!builderWorker) {
+    builderWorker = channel(EDIT + 'model-prove-worker.mjs', (note) => { if (note.stage) { state.building = note.stage; onBuildStage?.(note.stage); } else state.buildKernel = note; });
+    builderWorker.post({ start: { lexlean: { url: EDIT + 'lexlean.wasm.gz', pin: { kappa: pin.kappa, encoding: pin.encoding } }, kernel: EDIT + 'model-kernel/pins.json' } });
+  }
+  return builderWorker;
+};
 const theorems = () => {
   if (!theoremProver) {
     theoremProver = channel(EDIT + 'model-prove-worker.mjs', (note) => { if (note.stage) { state.building = note.stage; onBuildStage?.(note.stage); } else state.modelKernel = note; });
@@ -666,7 +675,8 @@ try {
     state.live.building = true;
     try { await liveDone(await buildAsk(whole())); } catch (error) { took.textContent = 'Not built: ' + String(error?.message ?? error); took.hidden = false; buildButton.disabled = false; }
     state.live.building = false;
-    if (liveAgain) { liveAgain = false; liveBuild(); }
+    // An edit made meanwhile is built next, if it checks: its own check starts that build when it is still out.
+    if (liveAgain) { liveAgain = false; liveNow?.(); }
   }
   /** A live build's answer, shown: the app it made is the one that runs. */
   async function liveDone(reply) {
@@ -680,18 +690,6 @@ try {
       if (since !== null) state.live.ms = Math.round(performance.now() - since);
     }
   }
-  // Live, for a model with theorems of its own: the build judges the theorems, so it is asked for in place of the
-  // judging alone, and one pass of Lean's kernel gives both the marks in the editor and the app. Null when a build
-  // is already out, and the theorems are then judged as they are without Live.
-  liveJudge = async (project) => {
-    if (!liveBox.checked || state.live.building) return null;
-    state.live.building = true;
-    try { return await buildAsk(project); } catch { return null; } finally { state.live.building = false; }
-  };
-  liveShow = async (reply) => {
-    try { await liveDone(reply); } catch (error) { took.textContent = 'Not built: ' + String(error?.message ?? error); took.hidden = false; }
-    if (liveAgain) { liveAgain = false; liveBuild(); }
-  };
   liveBox.addEventListener('change', () => {
     state.live.on = liveBox.checked;
     try { localStorage.setItem('prism-ide-live', liveBox.checked ? 'on' : 'off'); } catch { /* not remembered */ }
@@ -716,9 +714,9 @@ try {
     buildButton.disabled = true;
     const steps = { check: 'LexLean is checking the model', prove: 'Lean\'s kernel is judging its theorems', build: 'the holo is being made' };
     onBuildStage = (stage) => { took.textContent = `Building in this tab: ${steps[stage] ?? stage}…`; };
-    took.textContent = 'Building in this tab' + (state.modelKernel?.ready ? '…' : '; the kernel is opened once, which takes some seconds…');
+    took.textContent = 'Building in this tab' + (state.buildKernel?.ready ? '…' : '; the kernel is opened once, which takes some seconds…');
     took.hidden = false;
-    const reply = await theorems().ask({ build: true, files: project });
+    const reply = await builder().ask({ build: true, files: project });
     onBuildStage = null;
     buildButton.disabled = false;
     return { ...reply, model };
@@ -835,12 +833,9 @@ try {
   // was typed in between is checked once, as it then stands.
   let checking = false;
   let checkAgain = false;
-  let provedFor = 0; // the check after which every theorem or guarantee of the model stood proved
-  async function run() {
-    await judge();
-    if (provedFor === latest && !checking) liveBuild();
-  }
-  liveNow = () => { if (provedFor === latest && !checking) liveBuild(); };
+  let checkedFor = 0; // the last check the model passed
+  function run() { return judge(); }
+  liveNow = () => { if (checkedFor === latest && !checking) liveBuild(); };
   async function judge() {
     if (checking) { checkAgain = true; return; }
     const mine = ++latest;
@@ -882,6 +877,10 @@ try {
       return;
     }
     say(`The model checks, in ${reply.ms} ms. Judging its guarantees…`);
+    // Live: the build of this text starts now, in its own worker, while the theorems are judged for the editor's
+    // marks in theirs. It is a whole build and judges them again itself; a text that is not proved gives no holo.
+    checkedFor = mine;
+    liveBuild();
     const taken = await lexlean.ask({ files: project, snapshot: true });
     if (mine !== latest) return;
     let table;
@@ -891,9 +890,7 @@ try {
       state.proof = { table: false };
       compare(null, edited);
       say(`The model checks, in ${reply.ms} ms. Lean's kernel is judging its theorems in this tab` + (state.modelKernel?.ready ? '…' : '; the kernel is opened once, which takes some seconds…'));
-      const liveReply = await liveJudge?.(project) ?? null;
-      const judgedByBuild = Array.isArray(liveReply?.built?.theorems);
-      const put = judgedByBuild ? { result: { theorems: liveReply.built.theorems, via: 'the build', message: liveReply.built.message }, ms: null } : await theorems().ask({ files: project });
+      const put = await theorems().ask({ files: project });
       if (mine !== latest) return;
       const proving = put.result;
       if (!proving) {
@@ -928,8 +925,6 @@ try {
         : `${provedCount} of ${total} theorems proved by Lean's kernel in this tab` + (put.ms ? `, in ${put.ms} ms` : '') + (missed.length === 0 ? '.' : `; ${missed.length} not, listed under Problems.`), total > 0 && missed.length === 0 ? 'ok' : total === 0 ? 'ok' : 'bad');
       state.markers = markers.read({}).length;
       state.ready = true;
-      if (missed.length === 0) provedFor = mine;
-      if (judgedByBuild) await liveShow(liveReply);
       return;
     }
     const value = (f, v) => (f.values ? f.values[v] : v);
@@ -954,7 +949,6 @@ try {
     say(`${proved} of ${statuses.length} guarantees proved by Lean's kernel in this tab` + (judged.ms ? `, in ${judged.ms} ms` : '') + (proved === statuses.length ? '.' : `; ${statuses.length - proved} not, listed under Problems.`), proved === statuses.length ? 'ok' : 'bad');
     state.markers = markers.read({ resource }).length;
     state.ready = true;
-    if (proved === statuses.length) provedFor = mine;
   }
 
   // Any file of the model that is open is watched: a change to any of them is a change to the model.
