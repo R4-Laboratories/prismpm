@@ -22,7 +22,7 @@ Which Prism runtime passes which part of the runtime contract, from the results 
 | Typed errors (`errors`) | 8 | + | - | N/A |
 | Load a holo (`load`) | 25 | + | - | N/A |
 | Histories and replay (`replay`) | 5 | + | - | N/A |
-| Verify a holo (`verify`) | 36 | + | - | N/A |
+| Verify a holo (`verify`) | 37 | + | - | N/A |
 | The world contract (`world`) | 20 | + | - | N/A |
 
 ## Checks
