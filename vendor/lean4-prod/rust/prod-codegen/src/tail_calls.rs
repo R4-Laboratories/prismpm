@@ -158,12 +158,16 @@ impl<'m> Renderer<'_, 'm> {
             {
                 self.render_tail(body, plan)
             }
-            Expr::Let(name, value, body) => Ok(format!(
-                "{{ let {} = {}; {} }}",
-                rust_local_ident(name),
-                self.value(value)?,
-                self.render_tail(body, plan)?
-            )),
+            Expr::Let(name, value, body) => {
+                let rendered = self.value(value)?;
+                self.note_materialized_binding(name, value);
+                Ok(format!(
+                    "{{ let {} = {}; {} }}",
+                    rust_local_ident(name),
+                    rendered,
+                    self.render_tail(body, plan)?
+                ))
+            }
             Expr::Match {
                 scrut,
                 alts,

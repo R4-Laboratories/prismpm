@@ -3796,3 +3796,41 @@ not compared.
 What this does not show: the native library profile, which still requires a
 distinct last component for every definition of its closure, and two types that
 share a last component, which `prod-codegen` refuses with `DuplicateTypeName`.
+
+## Materialized list intermediates (2026-11-22)
+
+Decision of the project owner, 2026-11-22: the result of a list-returning
+definition may be used as an intermediate value, which allocates. Before,
+`prod-codegen` refused it ("`f` returns a list; its result cannot be used as
+an intermediate value", and the #602/#606 builder-operand refusals), so no
+pipeline whose stages pass lists to each other could compile into a guest.
+The call is now materialized: a zero-filled `Vec` of 16 elements, doubled
+with a checked multiplication on `OutputTooSmall`, truncated to the written
+length.
+
+Run on 2026-11-22 in WSL (Ubuntu 26.04, Rust 1.97.1), from `main` `8d6c3284`:
+
+| Check | Observed |
+| --- | --- |
+| `cargo test --locked --no-fail-fast -p prod-codegen -p prod-ir`, unchanged tree | prod-codegen unit tests 85 passed; integration suites pass except 3 tests that need tools absent from this machine (`core_wasm_fixtures::text_v2_resource_bounds_reject_binary_forgery`, the `sdk_fixtures` TypeScript and Kotlin hygiene tests); prod-ir 28 and 2 passed |
+| the same, with this change | prod-codegen unit tests 84 passed (4 refusal tests replaced by 3); the same 3 failures and no other; prod-ir 28 and 2 passed |
+| `generate_module` on the 5 `prod-codegen/tests/fixtures/*.ir` and `Conformance/golden.ir` | byte-identical output before and after |
+| `scripts/package-release-crates.sh --prepare`, unchanged tree | reproduces `prod-codegen-0.1.0.crate` `81602aea…60b55`, `prod-ir` and `prism-stdlib` exactly |
+| the same, with this change | `prod-codegen-0.1.0.crate` `47512e562904d69fc65df5cb6f3e2bedebb2271498d1ae645740f46bb54ab134`; `prod-ir` and `prism-stdlib` unchanged |
+
+The new crate tests compile the generated code as a `no_std + alloc` library
+and run it natively. They cover value-mode consumers, let-bound chains,
+builder-mode operands, scrutinees, owned uses, the growth path at 17, 100 and
+1000 elements, error pass-through, and a self-tail definition that
+materializes on every iteration. That definition is still a loop and ran
+5,000 and 100,000 iterations.
+
+Stack, measured separately: a release Core-Wasm guest (default 64 KiB stack)
+materialized a recursive builder's list and counted it recursively. It ran at
+1,024 and 3,072 elements and trapped from 4,096. The depth is the recursion of
+the builder and of the consumer, which this change does not add; list
+builders have no loop lowering.
+
+What this does not show: element types without a known zero (they are
+refused), and a materializing definition under the validator allocation
+counter (no validator root materializes).

@@ -474,6 +474,13 @@ target and generation metadata must agree with the accepted application model.
 Changing a metadata hash alone cannot authorize a different binary resource
 budget. The bump allocator is cumulative per guest instance; declared capacity
 is a limit, and executable acceptance establishes sufficiency for the corpus.
+A generated definition that materializes a list intermediate allocates it
+within this cap. A list intermediate is a call to a list-returning definition
+whose result is used other than as the caller's own list result. The
+intermediate starts as a zero-filled `Vec` of 16 elements and doubles on
+`OutputTooSmall`. The bump allocator never reuses abandoned buffers, so an
+intermediate of n elements can take about twice the space of its final
+buffer. Exceeding the cap traps; it is not a `ComputeError`.
 
 The text View transports strictly encode UTF-8 requests and display strictly
 decoded UTF-8 responses, with byte limits derived from the application.
@@ -1136,6 +1143,18 @@ normalizes IDs to checked `u64` indexes, and calls generated validators. The
 validator-call interval is measured by the shared allocation counter and must
 not allocate. All returned `Result` values are checked; overflow and output
 exhaustion are failures, never wrapping behavior.
+
+List-returning generated definitions write into a caller-owned buffer and do
+not allocate. A generated definition that materializes a list intermediate is
+the exception. It allocates an owned `Vec` (within the guest allocation cap in
+the Core-Wasm guest), it is fallible, and it makes no allocation-free claim.
+The allocation-free claims cover only definitions that do not materialize.
+Those claims are the validator roots of `model/runtime-roots.toml`, `EX-03`
+and the validator probe intervals above. A root that materializes fails the
+probe; it does not extend the claim. Doubling the intermediate's capacity is
+checked, and overflow is `MulOverflow`. An element type with no known zero is
+refused at generation with `UnsupportedList`. The types with a known zero are
+`Nat`, the fixed-width integers and `Bool`.
 
 Application roots additionally generate a complete registry-consumable Cargo
 library, an import-free `wasm32-unknown-unknown` Core-Wasm guest exporting
