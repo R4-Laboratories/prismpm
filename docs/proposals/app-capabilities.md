@@ -1,186 +1,169 @@
-# Proposal: capabilities for Prism apps
+# Proposal: capabilities for Prism apps, on the spec's browser application track
 
 | | |
 | --- | --- |
-| Status | Draft, for review by the Holospace, IDE and Solitaire sessions and a decision by the owner |
-| Builds on | #279 (capability sets), #283 (world within policy), #631 (host effects by turn and step), #629 (session world), #886 (authored pages) |
-| Asked for by | The owner, 2026-11-24: "Yes, design it", to the question "Should Prism apps get declared capabilities (storage, network, peer to peer)?" |
+| Status | Draft, revision 2, for review by the Holospace, IDE and Solitaire sessions and a decision by the owner |
+| Builds on | SPEC.md §12.9 DK-20 and DK-21 (browser effects host, browser application declaration), §12.10 DK-22 (private browser compiler), §12.11 DK-23 and §12.11.3 DK-38 (closed presentation, design catalogues), §12.12 (durable operation journal), §12.16 (session world); proposals #279, #283, #629, #631 |
+| Owner's decisions | "Yes, design it" (capabilities); "Spec track, in LexLean" (2026-11-24), to "Which should Prism apps use?" between the spec's track and hand-written pages |
+| Revision 2 | Rebased on DK-20 to DK-38 after an independent conformance review of revision 1. Revision 1 ignored §12.9, extended the closed text profile, used `prism/capabilities/2` (the canonical invalid fixture), and claimed theorems the provers cannot reach. Each finding is answered in "Conformance" |
 
 ## Summary
 
-An app declares, in its LexLean model, exactly what it needs from outside: a named store, files the person picks, peer-to-peer rooms, a device key, fetching content by label, or calls to a named server.
+The spec already says how a rich browser app declares what it needs: `Foundation.Browser.Application.V1.Model.BrowserApplication` (profile `prismpm/browser-application/1`, DK-21).
 
-- **The request is part of the app.** It is carried in the holo, so it is content addressed and shown before the app runs.
-- **The person grants it.** Nothing is granted by default.
-- **One gate enforces it** for both halves of an app, the proved model and the authored page. That gate is the holospace in a browser and `prism-code` on a machine.
-- **The page never gets ambient powers.** Its policy stays "same origin only, no network". Everything it does outside goes through calls in `prism.js` that the gate checks, as `invoke` already reaches the model.
-- **Requests and grants share one format,** `prism/capabilities/1`, so "what the app asks for" and "what the person allowed" are compared by one rule, the one #283 already defines.
+- **Its `requestedEffects`** name a resource and an adapter:
+  - `Guest`, to call a guest;
+  - `Random` and `Digest`;
+  - `Sign` and `Verify`;
+  - `Store`, a namespace with bounds.
+- **Its `durability`** declares a journal with signing.
+- **Its `view`** is a LexLean presentation root (DK-23), styled by a design catalogue (DK-38).
+- **"Requested effects are not effective grants"** (§12.9).
 
-## Why
+The whole track is marked a private prerequisite, and `PP2011` refuses public generation until complete runtime acceptance.
 
-The owner wants three kinds of app to be buildable from `npx prism-code@latest init`. None can be built today.
+This proposal does three things:
+1. **Completes that track and opens it,** so `npx prism-code@latest init` produces browser applications whose effects really run, granted by the person and enforced by the holospace's gate.
+2. **Adds only the adapters the apps the owner named need and DK-21 lacks:** `Fetch` (content by label from a declared origin), `Peer` (rooms carried by the host), `Files` (a file the person picks), `Notify` and `Clipboard`. They go in a new profile version, `prismpm/browser-application/2`, and the `/1` bytes are unchanged.
+3. **Uses no hand-written page and no raw markup.** The interface is LexLean, per the owner's decision.
 
-| App | Needs |
-| --- | --- |
-| Holo Messenger | Messages between browsers, a store for rooms and names, a device key that never leaves the device |
-| Frontiers and Foundations | Save games, multiplayer |
-| A themed chess or card game | Saved games, settings |
+## What already exists, and is reused unchanged
 
-The capability work already done does not reach them.
+| Need | Spec surface | State |
+| --- | --- | --- |
+| Declare stores, signing, a journal | DK-21 `RequestedEffect`, `Durability` | Declarations accepted; `PP2011` refuses generation |
+| Run storage, crypto and guest effects in a browser | DK-20 browser effects host (`EffectStorageGrant`, `EffectSigningGrant`, `Random`, `Digest`, `InvokeGuest`) | Private |
+| Compile the declared roots | DK-22 private compiler | Private; emits no View or holo |
+| The interface, in LexLean | DK-23 `Foundation.View.Browser.V1.Model`, bounded `Wire` codec, closed DOM adapter | Private |
+| The look, proved | DK-38 `Design` catalogues (light and dark tokens, closed fonts, a kernel-checked contrast theorem for the Hologram catalogue, pinned axe-core) | Private |
+| Durable replay | §12.12 journal; §12.14 session kernel; §12.16 session world | Private, or proposed |
+| A grant format for operators (Node) | #279 `prism/capabilities/1` | Implemented |
+| The browser gate | The holospace's capability-gate kernel (Hologram-Technologies/holospace) | Implemented for workspace and storage; not for guests or Views |
 
-### What exists
-- **#279:** a deny-by-default grant format (outbound hosts, key-value stores, variables, providers), enforced in the JavaScript runtime when a guest's imports are linked.
-- **#283:** checks a guest's declared world against a grant before anything runs.
-- **#631:** lets a guest use effects (a ranged fetch, a key-value store) with no import. The guest answers a *turn* with a *step*, and the host performs the step and records it for replay.
+## What this proposal adds
 
-### What is missing
-1. **A way for an app to say what it needs.** The LexLean builder hard-codes `capabilitiesEmpty := true`, refuses any model that sets it otherwise (`holo.capabilities`), and writes the empty capability-set object into every holo.
-2. **The page.** #886 lets an app ship its own page, served with "same origin only". A page that must store, sync or sign has no way to do so.
-3. **The person's grant in a browser.** #279 is an operator's file, and in a holospace nobody holds one.
-4. **Peer to peer and device keys.** These are not kinds in #279 at all.
+### 1. `prismpm/browser-application/2`: five adapters, nothing else changed
 
-## Principles
+`RequestedAdapter` gains these constructors:
 
-1. **Declared in the model, as data.** The request is a value in the app's LexLean model, so it is part of the app's address and the person sees exactly what was built. A theorem can speak about it, for example "the app writes only its own store".
-2. **Deny by default, at every layer.** No request means nothing. A request without a grant means nothing. A grant never exceeds the request.
-3. **One gate per host, for both halves.** The model's effects (#631) and the page's calls pass the same check against the same grant and leave the same record.
-4. **Least privilege, by narrow kinds.** Each kind names its object and its bound: a store by name and size, a server by exact origin, rooms of this app only.
-5. **Serverless is a visible property, not a hope.** Kinds that touch a server say so in the request, in the prompt and in the report. A shipped policy, `serverless`, refuses them. The owner decides whether such kinds exist at all.
-6. **Honest labels.** The model's effects are recorded and replayable. The page's calls are authored, not proved. Reports keep saying both.
+| Adapter | Fields | Meaning |
+| --- | --- | --- |
+| `Fetch` | origin, maximum bytes | Fetch bytes by BLAKE3 label from this origin. The host checks the label; the bytes are data, never code |
+| `Peer` | room namespace, maximum message bytes | Join, send and receive in rooms of this namespace; the host carries them and chooses the transport |
+| `Files` | maximum bytes | Read or write one file the person picks, each time |
+| `Notify` | — | Show a notification |
+| `Clipboard` | maximum bytes | Write text to the clipboard |
 
-## The kinds
+- **Versioning.** Under the spec's rule, a new field or constructor is a new profile, as text/3 is to text/2 (§3, SPEC.md:355-360). So this is `/2` with its own model-document version and its own `PP` validation code. The `/1` bytes and every `/1` app are unchanged.
+- **Pins.** The stdlib pin and the template's lock move with it (R6).
+- **No `Server` adapter.** The owner has not decided whether an app may reach a server (open question 1). Under "100% serverless", none is proposed.
+- **Validation, not a theorem.** Bounds and namespaces are checked as a closed profile is (`PP2010`'s rule, extended). Revision 1 wrongly called this relation a theorem.
 
-| Kind | Request names | Model uses (#631) | Page uses (`prism.js`) | Touches a server |
-| --- | --- | --- | --- | --- |
-| `store` | a store name and a size cap | `kv.get`, `kv.put` | `store.get`, `put`, `delete`, `list` | No |
-| `content` | the origins it fetches from | `net.fetch-range` by BLAKE3 label | `content.fetch(label)` | Static files only; the bytes are checked against the label |
-| `files` | nothing; the person picks each file | No | `files.open()`, `files.save(bytes)` | No |
-| `peer` | the app's room namespace | Later | `peer.join(room)`, `send`, `onMessage`, `leave` | Depends on discovery (see below) |
-| `device-key` | the purpose (sign, or sign and agree) | No | `key.public()`, `key.sign(bytes)`; the private half is never exported | No |
-| `server` | exact origins | `net.fetch` | `server.fetch(origin, request)` | Yes, always flagged |
-| `notify`, `clipboard` | nothing | No | `notify.show(text)`, `clipboard.write(text)` | No |
+### 2. The grant: requested is never granted
 
-Images, fonts, 3D models and audio need no capability: they are files of the page, inside the holo. Clock and randomness also need none. The page has them natively. The model gets them as #631 effects, recorded for replay.
+- **In a holospace.** The holospace reads the requested effects from the holo. They are bounded by its own limits: a `Store` over its 64 MiB is cut, and the real figure is shown. The person grants or refuses them. Its gate decides each use, and a request not granted answers `ask` or `deny`, never `allow`.
+- **Grant lifetime.** Grants are kept per holospace and never moved between addresses. A published app gets a new holospace when its address changes; a project's holospace (`prism.project`) is stable across rebuilds.
+- **In Node (`prism-code run`).** The grant comes from `prism.toml` or a capability file, which needs new kinds in #279's format. Because `prism/capabilities/2` is today's canonical invalid fixture (`sdk/npm/spec/test/fixtures/capabilities/capabilities-v1/invalid/wrong-schema.json`, `sdk/npm/conformance/scenarios/capabilities.json:221`, `test/capabilities.test.mjs:132`), the new format is `prism/capabilities/3`. Those three fixtures stay invalid as they are, and a `/3` file adds `allow-` and `deny-` lists for `store`, `fetch`, `peer`, `files`, `notify` and `clipboard`.
+- **The kind map.**
+  - Old kinds stay valid.
+  - `store` subsumes `key-value-stores` for browser applications.
+  - `fetch` is a narrower `outbound-hosts`: origin plus label.
+- **Selecting the version in `prism.toml`.** Inline `[capabilities]` has no schema member today, so `/3` is chosen by a new `schema` member, and its absence means `/1`.
+- **Exit code.** `run` refuses an app whose requested effects its grant does not cover. It exits 2, the standalone spec's "manifest policy violation", naming the missing grant. Revision 1 left the code unstated.
+- **Matching rule.** A requested effect is covered when a granted entry of its kind names the same resource with bounds at least as large. This is a per-resource rule, which #283 explicitly is not; #283's kind-level rule stays for worlds.
 
-`peer` is where serverless is decided. Holo Messenger's browsers find each other through ntfy.sh, a public server. The `peer` kind is offered by the host, which uses uor-comms, so an app never touches a socket or a discovery server itself. Whether discovery may use a server, and which one, is the host's configuration, shown to the person. Under the `serverless` policy, only discovery that uses no server is allowed. That may not exist yet, and the owner decides (open question 2).
+### 3. The gate: one kernel, each effect mapped
 
-## The format
+The holospace's gate kernel answers one line of eight words (Holospace session, 2026-11-24). Its resources are proved: `show`, `read`, `write`, `network`, `secrets`, `exec`.
 
-A request is a `prism/capabilities/1` set (#279's format), extended with the new kinds and their bounds:
+| Adapter | Gate resource | Target |
+| --- | --- | --- |
+| `Store` | `read`, `write` with `own` | the namespace's prefix |
+| `Sign`, `Verify` | `secrets` | the slot and context; the host signs, and the app never reads a key |
+| `Random`, `Digest`, `Guest` | none; pure host primitives | — |
+| `Fetch` | `network` | the origin, then the label check |
+| `Peer` | `network` | the room |
+| `Files`, `Notify`, `Clipboard` | `show` | — |
 
-```json
-{
-  "schema": "prism/capabilities/2",
-  "sets": {
-    "default": {
-      "allow-store": ["saves:8MiB"],
-      "allow-peer": ["rooms"],
-      "allow-device-key": ["sign"],
-      "allow-content": ["https://uor-foundation.github.io"]
-    }
-  }
-}
-```
+- **What the kernel needs.** The gate's `declared` word is one bit, so it cannot tell `Fetch` from `Peer`, or `Files` from `Notify`. Telling them apart needs the kernel to take the adapter and target. That is a kernel change with its proofs, owned by the Holospace session, which must be asked before any adapter is added.
+- **The in-repo copy is older.** `sdk/npm/prism-code/model/ide-capability-gate` is version 3, with six words and three answers, and is older than the holospace's. The holospace's kernel is the one that applies.
 
-- **`prism/capabilities/2`** adds the kinds `store`, `content`, `files`, `peer`, `device-key`, `server`, `notify` and `clipboard`. It keeps #279's kinds, its `allow-` and `deny-` rule, and "deny wins". A `/1` file is read as before.
-- **In the model,** `Foundation.Capabilities.V1.Model` gives the request a typed form, and `TextApplication` gains `requests`. `capabilitiesEmpty` stays, and must be true exactly when `requests` is empty; a theorem in the foundation states that. Old models are unchanged.
-- **In the holo, one source.** The request is read from one sealed place in the holo, and `verify` holds any second copy equal to it.
-  - **The final home** is the holo's capability-set object, which today always carries the empty set. It is a Hologram realization (`https://hologram.foundation/realization/capability-set`), and its encoding is settled with the owners of that format.
-  - **Until then,** the request is in the model document only. The capability-set object stays empty, and the gate ignores it, never merging the two.
-- **One rule.** A grant is within a request when every granted resource is requested. A request is within a grant when every requested resource is granted. These are #283's rule, applied twice.
+### 4. Where effects are reached: no page code
 
-## The gate
+The page is DK-23's closed DOM adapter, rendering the app's LexLean presentation. It runs no app code.
+- **Effects are the model's,** run by DK-20's browser effects host after the gate allows them.
+- **There is no `prism.js` call surface,** and no new page intent. Revision 1's `store.get`, `peer.join` and the rest are withdrawn.
+- **The only intent** remains `application.invoke` to the model. DK-52, if #886 lands, is not amended by this proposal.
 
-### In `prism-code` (Node)
-`run` reads the grant from `prism.toml` or a capability file, as #279 does today, and refuses to start an app whose request exceeds it. It names what is missing and how to grant it.
+### 5. Two records
 
-The page's calls arrive at `POST /_hologram/intent`. Each call is checked against the grant, performed, and recorded in the container's log. A refused call answers a typed error to the page: `CapabilityDeniedError`, with the kind and the resource.
+- **The model's effects,** with their inputs and outcomes, go into the §12.12 durable operation journal, or the session world's step journal (§12.16). A session is rebuilt by replaying them.
+- **The gate's decisions** (adapter, resource, answer) go into a per-holospace log of uses. It is durable, readable by the person, and never replayed.
+- **`prism-code run`** keeps the same split: effects in the history it records with `--record`, decisions in its log.
 
-### In a holospace (facts from the Holospace session, 2026-11-24)
+### 5b. What waits for one origin per holospace
 
-**The gate already exists, and it is proved.** It is a LexLean kernel in Hologram-Technologies/holospace (main `04967de`), the capability-gate model, with 22 theorems proved by Lean's kernel.
-- **Input:** one line of eight words: `resource`, `declared`, `denied`, `trusted`, `inscope`, `granted`, `route`, `own`.
-- **Resources:** `show`, `read`, `write`, `network`, `secrets`, `exec`.
-- **Answers:** `allow`, `relayed`, `ask`, `deny`, `invalid`.
-- **Callers today:**
-  - every read and write of a holospace's workspace and own storage (`host.gate(space, resource, target)`);
-  - the IDE's editor extensions.
-- **Not callers yet:** the guest and the page cannot ask for anything today.
-
-**Its `declared` word is exactly the app's request.** Holospace will read the requested set from the holo:
-- an empty set grants nothing, as every holo carries today;
-- the request is bounded by the holospace's limits, as memory, time and storage already are;
-- the gate decides each use against what the person granted;
-- a request the person has not granted answers `ask` or `deny`, never `allow`.
-
-**The page reaches the gate the way it reaches the model.** Today the page can send one intent, `application.invoke`, and nothing else: no storage, network, clipboard, keys or file pickers. Each call in `prism.js` becomes a named intent that the host answers after asking the gate. This needs no change to the guest. A capability for the guest itself would need a host import ABI the engine does not have; the guest's route is #631's turn and step.
-
-**How the kinds map onto the gate:**
-
-| Kind | Gate resource | Target | Notes |
-| --- | --- | --- | --- |
-| `store` | `read`, `write` with `own` | the app's own-storage prefix | Already behind the gate, allowed with no further grant when declared, in scope and not denied. The size cap sits within the holospace's own 64 MiB: a larger request is cut to the limit, as memory and time are, and the prompt shows the real figure |
-| `content` | `network`, plus the label check | the origin | The fetch leaves the device, so the gate must see the origin; the label proves only the bytes. Assets inside the holo need nothing. Fetched content is data, never code |
-| `files` | `show` | — | No grant is needed, because the person picks each file and nothing is reached without that |
-| `peer` | `network` | the room | The host carries rooms, send and receive and chooses the transport; the app never holds a socket or a server address. Holospace needs uor-comms' interface to say what the host must provide |
-| `device-key` | `secrets` | the purpose | Sign only, never read: the host signs with a key the app never sees |
-| `server` | `network`, answered `relayed` | the exact origin | The host performs the request, and `relayed` keeps it always flagged. Not offered in a holospace until the owner decides open question 1; refused outright under `serverless`, never prompted |
-| `notify`, `clipboard` | `show` | — | |
-
-**A new kind is a kernel change.** These kinds map onto the gate's six proved resources. A kind that does not map needs a change to the gate kernel, with its proofs. That change is the Holospace session's to make, and it must be told before any kind is added.
-
-**Some kinds wait for one origin per holospace.** Today every holospace shares the shell's origin. So any code in that origin (the framed IDE, another holospace's page) could:
-- use a non-extractable WebCrypto key handle kept in IndexedDB;
+`Sign`, `Verify`, `Peer` and app-to-app `Guest` calls are not safe while every holospace shares one origin. Any code in that origin could:
+- use a non-extractable key handle;
 - join another app's rooms;
 - call as another app.
 
-Origins are also what give a call an authenticated caller: the callee's holospace learns the caller's address from its origin, which no page can forge. So `device-key`, `peer` and app-to-app calls (`call`, in `app-api.md`) wait until one origin per holospace is live, which waits on the owner's choice of domain. `store`, `content`, `files`, `notify` and `clipboard` do not wait.
+So they wait for the owner's domain (open question 2). `Store`, `Fetch`, `Files`, `Notify`, `Clipboard`, `Random` and `Digest` do not wait.
 
-**Grants** are kept per holospace, under its identity, in its store (`h.app(...).grants`: list, allow, refuse, forget). The person can revoke them, and they never change the app's address. `ask` exists in the gate, but no prompt is built in the shell page yet; Phase 3 builds it.
+## What is proved and what is tested
 
-**Two records, never mixed.** Today gate answers are logged in memory only.
-- **The model's effects (#631)** go into the container's step journal, because a session is rebuilt by replaying its steps.
-- **The page's calls** are not model steps, and recording them there would break replay. They go into a separate per-holospace log of uses (kind, resource, outcome), kept durably, readable by the person, and never replayed.
-
-**Grants across versions.** A published app opened by its address gets a new holospace when its address changes, so its grant does not carry over. That is the isolation working. A project's holospace, named by `prism.project`, is the same across rebuilds, so its grant carries over naturally. Grants are never moved between addresses.
-
-**What Holospace refuses, and this proposal adopts as hard rules:**
-- raw sockets or `fetch` from the guest or the page;
-- code fetched at run time;
-- a capability granted by the holo itself, by a link, or by a page's word;
-- keys an app can read;
-- storage shared across holospaces;
-- any effect that is not recorded.
-
-## What the person and the agent see
-
-| Command or surface | Change |
+| Claim | Kind |
 | --- | --- |
-| `check` and `build` | Report the request in plain words, next to the proved theorems |
-| `inspect` | Shows the request |
-| `run` | Refuses a request the grant does not cover, naming the missing grant |
-| `verify` | Holds the holo's request object to the model's request |
-| The IDE | Shows the request beside the guarantees |
-| Publishing (Phase E of the experience prompt) | Shows it in the gate before publishing |
-| The skill | Declare only what the app needs; never `server` unless the person asked for it, and say it breaks "serverless" |
-| `init`'s starter | Requests nothing |
+| A requested effect is never used unless granted | The gate kernel's theorems (holospace), and in `prism-code`: an `allowed` predicate over adapter, resource and grant, proved by `linear_arithmetic` over Nat codes, as the chess model's `legalWith` theorems are |
+| `/2` validation (bounds, namespaces, closed constructors) | Validation rules with `PP` codes; tested by negative fixtures |
+| Effects host behaviour (store writes, signatures, fetch label checks) | Tested; DK-20 executes actual effects |
+| Replay of journaled effects | Tested by replay of recorded sessions (§12.12, #284) |
+
+## Template contract: what an implementation registers
+
+| Item | Proposed |
+| --- | --- |
+| IDs | DK-52: browser-application/2 adapters. DK-53: `prism/capabilities/3` grants in Node. DK-54: the holospace gate binding for requested effects. If #886's DK-52 lands first, these shift to the next free numbers, from DK-53 |
+| Scenarios | `features/suites/sdk.feature`, one per ID, refusals tagged `@rejects` |
+| Theorems | `Capabilities.allowed_only_if_granted`, `Capabilities.never_beyond_bounds`; each `/2` validation rule as a refusal with a vector |
+| Diagnostics | `capabilities.ungranted` (Node run, exit 2); `capabilities.invalid` extended for `/3`; `PP2028` for `/2` profile validation (next free after `PP2027`); `holo.capabilities` retired for browser applications only, kept for text applications |
+| Conformance | Cases in `crates/conformance` for `/3` parsing and the matching rule |
+| Errors | `CapabilityDeniedError` (`capability_denied`, already registered) for every refused use |
 
 ## Phases
 
 | Phase | Delivers | Owner |
 | --- | --- | --- |
-| 1 | Requests in the model and in the holo; `check`, `inspect` and `verify` report them; the builder stops refusing; `prism/capabilities/2` | prism-code |
-| 2 | Page calls in Node `run`: `store`, `content`, `files`; refusals typed; uses logged | prism-code, with Solitaire (`prism.js` is on #886) |
-| 3 | The holospace's prompt, grant and gate for page calls: `store`, `content`, `files`, `notify`, `clipboard`; the per-holospace log of uses | Holospace |
-| 4 | `peer` over uor-comms and `device-key`. Waits for one origin per holospace, which waits on the owner's domain | Holospace, with uor-comms |
-| 5 | The model's effects (#631) in a browser, through the same gate | prism-code and Holospace |
-| 6 | Holo Messenger rebuilt with declared capabilities from `init`; a game with saves; a themed chess game with saved games | everyone |
+| 1 | Open the DK-20 to DK-38 track for `init`: the builder emits browser applications with a LexLean presentation and the Hologram catalogue, and `PP2011` is lifted when its acceptance list is met | prism-code; the spec's acceptance requirements in §12.9 to §12.11 decide when |
+| 2 | `/2` adapters and `/3` grants in Node; `run` enforces and logs | prism-code |
+| 3 | The holospace reads requested effects and prompts, and the gate decides `Store`, `Fetch`, `Files`, `Notify`, `Clipboard` | Holospace |
+| 4 | `Sign`, `Verify`, `Peer`, app-to-app `Guest`, after one origin per holospace | Holospace, with uor-comms |
+| 5 | Holo Messenger, a game with saves and chess, built from `init` on this track | everyone |
 
-Each phase ends with something usable and a test of the refusal path, with a planted defect that the gate catches.
+## Conformance (review of revision 1, answered)
+
+| Finding | Answer |
+| --- | --- |
+| Blocking | |
+| B1 `/2` collides with fixtures | The grant format is `/3`; the fixtures are kept |
+| B2 the closed text profile | Not extended; this uses `prismpm/browser-application/2` |
+| B3 §12.9 ignored | Rebased on it |
+| B5 unreachable theorems | Narrowed to the proved and tested table above |
+| B6 a relation stated as a theorem | Now a validation rule |
+| Should fix | |
+| S1 #283's rule | The per-resource rule is stated as new |
+| S2 entry grammar | Defined per adapter as typed fields, not strings |
+| S3 #631 | Not relied on; effects run through DK-20 |
+| S4 new intents | None are added |
+| S5 two records | One rule for both hosts |
+| S6 the gate's one bit | A kernel change is named |
+| S7 contradictions | Removed |
+| S9 networking in `run` | `Fetch` in Node is a network client by grant; refusal is exit 2 |
+| Missing registrations | Listed above |
 
 ## Open questions for the owner
 
-1. **Is `server` allowed at all?** The proposal allows it only when declared, always flagged, and refused by the `serverless` policy. The alternative is not to offer it, which rules out server-side AI generation in apps such as Frontiers and Foundations until a model runs in the browser.
-2. **Peer discovery.** May `peer` use a discovery server (today, ntfy.sh) if it is shown to the person? Or must it wait for discovery with no server?
-3. **Who grants in a browser:** the person, per app (proposed), or a policy set by whoever deploys the holospace?
-4. **A domain for one origin per holospace.** `device-key`, `peer` and app-to-app calls cannot be safe without it. Holospace's one-origin isolation is built and switched off until the shell has a domain and a wildcard static host.
+1. **A server adapter.** May an app ever reach a server? None is proposed. Server-side AI generation, as in Frontiers and Foundations, waits on an in-browser model or shipped content.
+2. **A domain for one origin per holospace.** `Sign`, `Verify`, `Peer` and app-to-app calls wait on it.
+3. **Peer discovery.** May the host's transport use a discovery server, such as ntfy.sh today, if it is shown to the person?
+4. **Order.** Phase 1 means finishing a track the spec marks private and refused today. Should it come before any new adapter (proposed)?
