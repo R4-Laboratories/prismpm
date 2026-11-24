@@ -84,7 +84,13 @@ From the model, with no hand-written file:
 | --- | --- | --- |
 | Another Prism app | `call(address, operation, input)` in `prism.js` (or a #631 effect for a model). The holospace opens the callee in its own sandbox and passes the call to its endpoint | None |
 | An outside service | `POST /api` over HTTP, when someone hosts the app (`prism-code run`, or a deployment). Hosting is explicit and never on by default | The host |
-| An AI agent | Reads `GET /api` (or `openapi.json` from the holo) and calls through either route. A tool list, one tool per exposed operation with its guarantees, is derived from the same document | Depends on the route |
+| An AI agent | Reads `GET /api` (or `openapi.json` from the holo) and calls the hosted route. A tool list, one tool per exposed operation with its guarantees, is derived from the same document. There is no channel yet for an agent to reach a page inside a browser, so agents use the hosted route until one is designed | The host |
+
+**App-to-app calls wait for one origin per holospace.** An authenticated caller comes from its origin, which no page can forge. On today's shared origin, one app could call as another. So the first route waits on the owner's choice of domain (`app-capabilities.md`).
+
+**Calls into an app that keeps a session.** Such a call changes the callee's state.
+- The callee's step journal records the caller's steps, so the callee's session still replays.
+- The caller's grant names the callee's address, so a rebuilt callee, which has a new address, needs the grant again.
 
 ## Security
 
@@ -111,7 +117,7 @@ From the model, with no hand-written file:
 | --- | --- |
 | 1 | `Foundation.Api.V1` Model and Json, with the proved round trip; the endpoint in `prism-code run` (`POST /api`, `GET /api`); `openapi.json` in the holo; `generate --lang openapi` |
 | 2 | Access, proved; `expose` and `call` in the capability format and the gate (with `app-capabilities.md`, phase 1) |
-| 3 | App-to-app calls in holospaces (Holospace) |
+| 3 | App-to-app calls in holospaces (Holospace); waits for one origin per holospace |
 | 4 | Pricing and entitlements, proved; metering in the journal; the price shown in the IDE, the publish gate and the description |
 | 5 | Agent tool descriptions; an agent calling chess's `move` and reading its guarantees; a paid operation called with and without an entitlement |
 

@@ -84,7 +84,9 @@ A request is a `prism/capabilities/1` set (#279's format), extended with the new
 
 - **`prism/capabilities/2`** adds the kinds `store`, `content`, `files`, `peer`, `device-key`, `server`, `notify` and `clipboard`. It keeps #279's kinds, its `allow-` and `deny-` rule, and "deny wins". A `/1` file is read as before.
 - **In the model,** `Foundation.Capabilities.V1.Model` gives the request a typed form, and `TextApplication` gains `requests`. `capabilitiesEmpty` stays, and must be true exactly when `requests` is empty; a theorem in the foundation states that. Old models are unchanged.
-- **In the holo,** the builder writes the request into the holo's capability-set object, which today always carries the empty set. The exact encoding is settled with the owners of that format. The object is a Hologram realization (`https://hologram.foundation/realization/capability-set`). Until then, the request goes in the model document and the capability-set object stays empty.
+- **In the holo, one source.** The request is read from one sealed place in the holo, and `verify` holds any second copy equal to it.
+  - **The final home** is the holo's capability-set object, which today always carries the empty set. It is a Hologram realization (`https://hologram.foundation/realization/capability-set`), and its encoding is settled with the owners of that format.
+  - **Until then,** the request is in the model document only. The capability-set object stays empty, and the gate ignores it, never merging the two.
 - **One rule.** A grant is within a request when every granted resource is requested. A request is within a grant when every requested resource is granted. These are #283's rule, applied twice.
 
 ## The gate
@@ -117,17 +119,30 @@ The page's calls arrive at `POST /_hologram/intent`. Each call is checked agains
 
 | Kind | Gate resource | Target | Notes |
 | --- | --- | --- | --- |
-| `store` | `read`, `write` with `own` | the app's own-storage prefix | Already behind the gate, 64 MiB quota; allowed when declared, in scope and not denied, with no further grant |
-| `content` | `read` | a BLAKE3 label | Assets inside the holo need nothing; fetched content is data, never code |
-| `files` | `read` or `write` | the file the person picked | Always `ask` |
+| `store` | `read`, `write` with `own` | the app's own-storage prefix | Already behind the gate, allowed with no further grant when declared, in scope and not denied. The size cap sits within the holospace's own 64 MiB: a larger request is cut to the limit, as memory and time are, and the prompt shows the real figure |
+| `content` | `network`, plus the label check | the origin | The fetch leaves the device, so the gate must see the origin; the label proves only the bytes. Assets inside the holo need nothing. Fetched content is data, never code |
+| `files` | `show` | — | No grant is needed, because the person picks each file and nothing is reached without that |
 | `peer` | `network` | the room | The host carries rooms, send and receive and chooses the transport; the app never holds a socket or a server address. Holospace needs uor-comms' interface to say what the host must provide |
-| `device-key` | `secrets` | the purpose | The host signs with a key the app never sees |
-| `server` | `network` | the exact origin | The host performs the request; always flagged as a server |
+| `device-key` | `secrets` | the purpose | Sign only, never read: the host signs with a key the app never sees |
+| `server` | `network`, answered `relayed` | the exact origin | The host performs the request, and `relayed` keeps it always flagged. Not offered in a holospace until the owner decides open question 1; refused outright under `serverless`, never prompted |
 | `notify`, `clipboard` | `show` | — | |
+
+**A new kind is a kernel change.** These kinds map onto the gate's six proved resources. A kind that does not map needs a change to the gate kernel, with its proofs. That change is the Holospace session's to make, and it must be told before any kind is added.
+
+**Some kinds wait for one origin per holospace.** Today every holospace shares the shell's origin. So any code in that origin (the framed IDE, another holospace's page) could:
+- use a non-extractable WebCrypto key handle kept in IndexedDB;
+- join another app's rooms;
+- call as another app.
+
+Origins are also what give a call an authenticated caller: the callee's holospace learns the caller's address from its origin, which no page can forge. So `device-key`, `peer` and app-to-app calls (`call`, in `app-api.md`) wait until one origin per holospace is live, which waits on the owner's choice of domain. `store`, `content`, `files`, `notify` and `clipboard` do not wait.
 
 **Grants** are kept per holospace, under its identity, in its store (`h.app(...).grants`: list, allow, refuse, forget). The person can revoke them, and they never change the app's address. `ask` exists in the gate, but no prompt is built in the shell page yet; Phase 3 builds it.
 
-**Records.** Today gate answers are logged in memory only. Every use must be recorded durably in the container's journal, which is saved per step. Without that a session cannot be rebuilt by replaying its steps.
+**Two records, never mixed.** Today gate answers are logged in memory only.
+- **The model's effects (#631)** go into the container's step journal, because a session is rebuilt by replaying its steps.
+- **The page's calls** are not model steps, and recording them there would break replay. They go into a separate per-holospace log of uses (kind, resource, outcome), kept durably, readable by the person, and never replayed.
+
+**Grants across versions.** A published app opened by its address gets a new holospace when its address changes, so its grant does not carry over. That is the isolation working. A project's holospace, named by `prism.project`, is the same across rebuilds, so its grant carries over naturally. Grants are never moved between addresses.
 
 **What Holospace refuses, and this proposal adopts as hard rules:**
 - raw sockets or `fetch` from the guest or the page;
@@ -156,8 +171,8 @@ The page's calls arrive at `POST /_hologram/intent`. Each call is checked agains
 | --- | --- | --- |
 | 1 | Requests in the model and in the holo; `check`, `inspect` and `verify` report them; the builder stops refusing; `prism/capabilities/2` | prism-code |
 | 2 | Page calls in Node `run`: `store`, `content`, `files`; refusals typed; uses logged | prism-code, with Solitaire (`prism.js` is on #886) |
-| 3 | The holospace's prompt, grant and gate for page calls; `store` in the holospace's own storage; the journal | Holospace |
-| 4 | `peer` over uor-comms and `device-key` | Holospace, with uor-comms |
+| 3 | The holospace's prompt, grant and gate for page calls: `store`, `content`, `files`, `notify`, `clipboard`; the per-holospace log of uses | Holospace |
+| 4 | `peer` over uor-comms and `device-key`. Waits for one origin per holospace, which waits on the owner's domain | Holospace, with uor-comms |
 | 5 | The model's effects (#631) in a browser, through the same gate | prism-code and Holospace |
 | 6 | Holo Messenger rebuilt with declared capabilities from `init`; a game with saves; a themed chess game with saved games | everyone |
 
@@ -168,4 +183,4 @@ Each phase ends with something usable and a test of the refusal path, with a pla
 1. **Is `server` allowed at all?** The proposal allows it only when declared, always flagged, and refused by the `serverless` policy. The alternative is not to offer it, which rules out server-side AI generation in apps such as Frontiers and Foundations until a model runs in the browser.
 2. **Peer discovery.** May `peer` use a discovery server (today, ntfy.sh) if it is shown to the person? Or must it wait for discovery with no server?
 3. **Who grants in a browser:** the person, per app (proposed), or a policy set by whoever deploys the holospace?
-4. **Grants across versions.** Does a grant carry over when an app is rebuilt with the same request (proposed: yes), or must it be given again for each new address?
+4. **A domain for one origin per holospace.** `device-key`, `peer` and app-to-app calls cannot be safe without it. Holospace's one-origin isolation is built and switched off until the shell has a domain and a wildcard static host.
