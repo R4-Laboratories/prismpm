@@ -61,6 +61,8 @@ function applyStep(step) {
   }
   for (const path of step.css ?? []) toPage('reload', { path });
   for (const t of step.text ?? []) toPage('text', t);
+  // A variant or a class list, as the file now has it; the design sheet was reloaded above for a new class.
+  for (const a of step.attrs ?? []) toPage('attr', a);
 }
 
 async function act(path, body, what) {
@@ -146,13 +148,60 @@ function colourOf(value) {
   probe.remove();
   return rgb;
 }
-const colourTokens = () => (state.tokens ?? []).map((t) => ({ ...t, rgb: colourOf(t.value) })).filter((t) => t.rgb !== null);
+// A page on the design system has no colour tokens of its own: its swatches are the theme's colour roles.
+// A page on the design system has no colour tokens of its own: its swatches are the theme's colour roles, the few a
+// person picks for text and for a fill (the rest are the components' own: borders, rings, charts, the sidebar).
+const ROLES_FOR = { color: ['foreground', 'muted-foreground', 'primary', 'brand', 'destructive', 'success', 'warning', 'info', 'link'], 'background-color': ['background', 'card', 'muted', 'secondary', 'accent', 'primary', 'brand', 'destructive-subtle', 'success-subtle', 'warning-subtle', 'info-subtle'] };
+const pageColours = (prop = null) => {
+  if (!state.design) return state.tokens ?? [];
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+  const roles = prop ? ROLES_FOR[prop] ?? [] : [...new Set(Object.values(ROLES_FOR).flat())];
+  return roles.filter((role) => state.design.colors[role]?.light).map((role) => ({ name: `--${role}`, value: dark && state.design.colors[role].dark ? state.design.colors[role].dark : state.design.colors[role].light }));
+};
+const colourTokens = (prop = null) => pageColours(prop).map((t) => ({ ...t, rgb: colourOf(t.value) })).filter((t) => t.rgb !== null);
+const words = (s) => s.replace(/^data-/, '').replace(/-/g, ' ').replace(/^./, (c) => c.toUpperCase());
+
+/** The picked element's component, its variants and sizes as chips: each a change of one attribute of index.html. */
+function renderVariants() {
+  const host = $('variantRows');
+  host.replaceChildren();
+  const slot = picked?.slot ? state.design?.slots?.[picked.slot] : null;
+  if (!slot || picked.slotIndex < 0) return;
+  for (const [name, values] of Object.entries(slot.variants ?? {})) {
+    const row = Object.assign(document.createElement('div'), { className: 'row' });
+    const chips = Object.assign(document.createElement('div'), { className: 'chips' });
+    chips.setAttribute('role', 'group');
+    chips.setAttribute('aria-label', words(name));
+    const current = name === 'data-variant' ? picked.variant : name === 'data-size' ? picked.size : undefined;
+    for (const value of values) {
+      const chip = Object.assign(document.createElement('button'), { type: 'button', textContent: value });
+      if (current !== undefined) chip.setAttribute('aria-pressed', String(current === value || (current === null && value === values[0])));
+      chip.addEventListener('click', () => variantEdit(name, value));
+      chips.append(chip);
+    }
+    row.append(Object.assign(document.createElement('span'), { className: 'label', textContent: words(name) }), chips);
+    host.append(row);
+  }
+}
+
+/** One variant edit: set on the page now, then written to index.html, gated, kept and sealed. */
+async function variantEdit(name, value) {
+  if (!picked || picked.slotIndex < 0) return;
+  const t0 = performance.now();
+  pendingShown = { t0, what: `${name} ${value}` };
+  toPage('attr', { index: picked.slotIndex, name, value });
+  try {
+    await act('/_prism/edit', { op: 'attr', index: picked.slotIndex, name, value }, `${name} ${value}`);
+  } catch {
+    frame.src = state.page;
+  }
+}
 
 function swatches(host, prop) {
   host.replaceChildren();
   const current = picked?.styles?.[prop] ?? '';
   const mine = overlay.get(picked?.selector)?.get(prop);
-  for (const t of colourTokens()) {
+  for (const t of colourTokens(prop)) {
     const b = document.createElement('button');
     b.type = 'button';
     b.className = 'swatch';
@@ -174,7 +223,8 @@ function swatches(host, prop) {
 
 function renderPanel() {
   if (!picked) return;
-  $('what').textContent = picked.label;
+  $('what').textContent = picked.slot ? words(picked.slot) : picked.label;
+  renderVariants();
   $('scope').textContent = picked.count > 1 ? `and ${picked.count - 1} more like it` : '';
   $('textHint').hidden = !picked.editable;
   swatches($('colour'), 'color');
@@ -226,7 +276,8 @@ async function styleEdit(prop, value, words, by = 'screen') {
     showOverlay();
   }
   try {
-    await act('/_prism/edit', { op: 'style', selector, prop, value, label: picked.label, by }, `${prop} ${words}`);
+    // On the design system the server turns this into a class of the element (design-edit.mjs) when the element is in index.html.
+    await act('/_prism/edit', { op: 'style', selector, prop, value, label: picked.label, by, ...(state.design && picked.index >= 0 ? { index: picked.index } : {}) }, `${prop} ${words}`);
   } catch {
     overlay.get(selector)?.delete(prop);
     showOverlay();
@@ -257,7 +308,7 @@ async function askWords(event) {
   const heard = $('heard');
   heard.classList.remove('bad');
   if (!picked || input.value.trim() === '') return;
-  const read = readWords(input.value, { styles: picked.styles, editable: picked.editable, tokens: state.tokens ?? [], defined: defined() });
+  const read = readWords(input.value, { styles: picked.styles, editable: picked.editable, tokens: pageColours(), defined: defined() });
   if (read.refused) {
     heard.textContent = read.refused;
     heard.classList.add('bad');

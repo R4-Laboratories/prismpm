@@ -67,6 +67,11 @@ button.icon:hover:not(:disabled) { background: var(--soft); }
 .swatch { width: 24px; height: 24px; min-height: 0; padding: 0; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--fg) 18%, transparent); position: relative; }
 .swatch[aria-pressed="true"]::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--accent); }
 .swatch.clear { background: linear-gradient(135deg, transparent 45%, var(--bad) 45% 55%, transparent 55%) , var(--bg); }
+.variant-rows { display: grid; gap: 8px; }
+.variant-rows:empty { display: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.chips button { min-height: 26px; padding: 2px 9px; font-size: 12px; border-radius: 999px; background: transparent; }
+.chips button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
 .stepper { display: inline-flex; align-items: center; gap: 4px; }
 .stepper button { width: 34px; padding: 0; font-size: 17px; line-height: 1; }
 .stepper output { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; }
