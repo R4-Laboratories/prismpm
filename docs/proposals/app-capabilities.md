@@ -94,11 +94,48 @@ A request is a `prism/capabilities/1` set (#279's format), extended with the new
 
 The page's calls arrive at `POST /_hologram/intent`. Each call is checked against the grant, performed, and recorded in the container's log. A refused call answers a typed error to the page: `CapabilityDeniedError`, with the kind and the resource.
 
-### In a holospace (to settle with the Holospace session)
-- **When an app with a request opens,** the page around it shows what it asks for in plain words, before the app runs. For example: "Keeps up to 8 MiB on this device. Talks to other people in rooms. Signs with a key that never leaves this device." One choice allows it, one runs it without. A request the person did not allow is simply refused at the gate.
-- **The grant belongs to the holospace,** is kept with it, and can be revoked. It never changes the app's address.
-- **Every use is recorded** in the holospace's journal with the kind, the resource and the outcome.
-- **The holospace's capability gate is the one enforcement point** for the page's calls, the model's effects and the IDE.
+### In a holospace (facts from the Holospace session, 2026-11-24)
+
+**The gate already exists, and it is proved.** It is a LexLean kernel in Hologram-Technologies/holospace (main `04967de`), the capability-gate model, with 22 theorems proved by Lean's kernel.
+- **Input:** one line of eight words: `resource`, `declared`, `denied`, `trusted`, `inscope`, `granted`, `route`, `own`.
+- **Resources:** `show`, `read`, `write`, `network`, `secrets`, `exec`.
+- **Answers:** `allow`, `relayed`, `ask`, `deny`, `invalid`.
+- **Callers today:**
+  - every read and write of a holospace's workspace and own storage (`host.gate(space, resource, target)`);
+  - the IDE's editor extensions.
+- **Not callers yet:** the guest and the page cannot ask for anything today.
+
+**Its `declared` word is exactly the app's request.** Holospace will read the requested set from the holo:
+- an empty set grants nothing, as every holo carries today;
+- the request is bounded by the holospace's limits, as memory, time and storage already are;
+- the gate decides each use against what the person granted;
+- a request the person has not granted answers `ask` or `deny`, never `allow`.
+
+**The page reaches the gate the way it reaches the model.** Today the page can send one intent, `application.invoke`, and nothing else: no storage, network, clipboard, keys or file pickers. Each call in `prism.js` becomes a named intent that the host answers after asking the gate. This needs no change to the guest. A capability for the guest itself would need a host import ABI the engine does not have; the guest's route is #631's turn and step.
+
+**How the kinds map onto the gate:**
+
+| Kind | Gate resource | Target | Notes |
+| --- | --- | --- | --- |
+| `store` | `read`, `write` with `own` | the app's own-storage prefix | Already behind the gate, 64 MiB quota; allowed when declared, in scope and not denied, with no further grant |
+| `content` | `read` | a BLAKE3 label | Assets inside the holo need nothing; fetched content is data, never code |
+| `files` | `read` or `write` | the file the person picked | Always `ask` |
+| `peer` | `network` | the room | The host carries rooms, send and receive and chooses the transport; the app never holds a socket or a server address. Holospace needs uor-comms' interface to say what the host must provide |
+| `device-key` | `secrets` | the purpose | The host signs with a key the app never sees |
+| `server` | `network` | the exact origin | The host performs the request; always flagged as a server |
+| `notify`, `clipboard` | `show` | — | |
+
+**Grants** are kept per holospace, under its identity, in its store (`h.app(...).grants`: list, allow, refuse, forget). The person can revoke them, and they never change the app's address. `ask` exists in the gate, but no prompt is built in the shell page yet; Phase 3 builds it.
+
+**Records.** Today gate answers are logged in memory only. Every use must be recorded durably in the container's journal, which is saved per step. Without that a session cannot be rebuilt by replaying its steps.
+
+**What Holospace refuses, and this proposal adopts as hard rules:**
+- raw sockets or `fetch` from the guest or the page;
+- code fetched at run time;
+- a capability granted by the holo itself, by a link, or by a page's word;
+- keys an app can read;
+- storage shared across holospaces;
+- any effect that is not recorded.
 
 ## What the person and the agent see
 
