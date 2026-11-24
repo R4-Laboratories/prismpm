@@ -102,6 +102,7 @@ function afterChange(answer) {
 // ---- edit mode -------------------------------------------------------------------------------------------------------
 function setMode(next) {
   on = next;
+  document.body.classList.toggle('editing', on);
   $('dock').classList.toggle('on', on);
   $('edit').setAttribute('aria-pressed', String(on));
   $('editLabel').textContent = on ? 'Done' : 'Edit';
@@ -165,8 +166,9 @@ const words = (s) => s.replace(/^data-/, '').replace(/-/g, ' ').replace(/^./, (c
 function renderVariants() {
   const host = $('variantRows');
   host.replaceChildren();
-  const slot = picked?.slot ? state.design?.slots?.[picked.slot] : null;
-  if (!slot || picked.slotIndex < 0) return;
+  // Only the component itself offers its variants; an element inside one is named for itself.
+  const slot = picked?.slot && picked.slotIndex >= 0 && picked.slotIndex === picked.index ? state.design?.slots?.[picked.slot] : null;
+  if (!slot) return;
   for (const [name, values] of Object.entries(slot.variants ?? {})) {
     const row = Object.assign(document.createElement('div'), { className: 'row' });
     const chips = Object.assign(document.createElement('div'), { className: 'chips' });
@@ -223,9 +225,10 @@ function swatches(host, prop) {
 
 function renderPanel() {
   if (!picked) return;
-  $('what').textContent = picked.slot ? words(picked.slot) : picked.label;
+  const own = picked.slot && picked.slotIndex >= 0 && picked.slotIndex === picked.index;
+  $('what').textContent = own ? words(picked.slot) : picked.label;
   renderVariants();
-  $('scope').textContent = picked.count > 1 ? `and ${picked.count - 1} more like it` : '';
+  $('scope').textContent = [picked.slot && !own ? `in ${words(picked.slot).toLowerCase()}` : '', picked.count > 1 ? `and ${picked.count - 1} more like it` : ''].filter(Boolean).join(', ');
   $('textHint').hidden = !picked.editable;
   swatches($('colour'), 'color');
   swatches($('fill'), 'background-color');
@@ -246,8 +249,10 @@ function place() {
   const h = panel.offsetHeight;
   const gap = 10;
   let top = r.y + r.h + gap;
-  if (top + h > innerHeight - 80) top = r.y - h - gap;
-  if (top < 8) top = Math.min(innerHeight - h - 80, Math.max(8, r.y + 12));
+  if (top + h > innerHeight - 12) top = r.y - h - gap;
+  // Below the dock, which keeps to the top while editing.
+  const floor = on ? 66 : 8;
+  if (top < floor) top = Math.min(innerHeight - h - 8, Math.max(floor, r.y + 12));
   // Clear of an open drawer: the panel sits to its left, or below the element when there is no room.
   const drawer = [...document.querySelectorAll('.drawer')].find((d) => !d.hidden);
   const right = drawer && innerWidth > 640 ? drawer.getBoundingClientRect().left - 8 : innerWidth - 8;

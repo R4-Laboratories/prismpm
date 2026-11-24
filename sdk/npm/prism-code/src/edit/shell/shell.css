@@ -111,6 +111,14 @@ button.icon:hover:not(:disabled) { background: var(--soft); }
 @media (prefers-reduced-motion: reduce) { .panel, .drawer, .hint { animation: none; } }
 
 /* A phone: the panel is a sheet at the bottom, the drawers fill the screen, the trust line sits above the dock. */
+/* While editing, the editor keeps to the top: the bottom of the window is the app's own, its request box or its
+   controls, and the editor cannot see where they are. */
+body.editing .dock { top: max(12px, env(safe-area-inset-top)); bottom: auto; }
+body.editing .hint { top: 84px; bottom: auto; }
+body.editing .drawer { top: 66px; bottom: 12px; }
+body.editing .preview { top: 84px; }
+body.editing .trust { top: 60px; bottom: auto; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); }
+
 @media (max-width: 640px) {
   .panel { left: 8px !important; right: 8px; top: auto !important; bottom: 72px; width: auto; max-height: 56vh; overflow-y: auto; }
   .drawer, .drawer.code { top: 8px; left: 8px; right: 8px; bottom: 72px; width: auto; }
@@ -118,4 +126,6 @@ button.icon:hover:not(:disabled) { background: var(--soft); }
   .dock .saved { display: none; }
   .tools > button:not(.icon) { padding: 6px 8px; }
   .trust { display: none; }
+  body.editing .panel { bottom: 8px; }
+  body.editing .drawer, body.editing .drawer.code { top: 66px; bottom: 8px; }
 }
