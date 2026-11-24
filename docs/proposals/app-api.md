@@ -1,101 +1,123 @@
-# Proposal: one canonical API for every Prism app
+# Proposal: one canonical API endpoint for every Prism app
 
 | | |
 | --- | --- |
 | Status | Draft, for review by the Holospace, IDE and Solitaire sessions and a decision by the owner |
 | Builds on | `app-capabilities.md` (this folder), #278 (the WIT world), `prism-code generate`, #886 (authored pages) |
-| Asked for by | The owner, 2026-11-24: "shall we give every prism app OpenAPI compatible single API endpoint? to make it seamless, canonical and secure to connect with other apps or services". Callers named: other Prism apps, outside services, AI agents and tools |
+| Asked for by | The owner, 2026-11-24 |
+
+The owner's words, which this proposal answers:
+- "shall we give every prism app OpenAPI compatible single API endpoint? to make it seamless, canonical and secure to connect with other apps or services"
+- "make sure its single canonical API endpoint for every prism app. Open API compatible"
+- "this will also be used for prism app monetisation, if the creator chooses to do so"
+- "as always we aim to abstract complexity and deliver simplicity"
+- "make sure its written in lexlean, making it formally verified"
+
+Callers named: other Prism apps, outside services, AI agents and tools.
 
 ## Summary
 
-Every Prism app already has exactly one entry: bytes in, bytes out, judged by the proved model (`dispatch`, served as `POST /_hologram/intent`). This proposal keeps that one entry and makes it canonical, typed and described:
+Every Prism app has exactly one API endpoint. It is the same for every app, it is described by an OpenAPI 3.1 document, and everything it does is written in LexLean and proved by Lean's kernel. That covers:
+- reading a call;
+- checking who may make it;
+- charging for it, if the creator wants;
+- answering it.
 
-1. **Typed.** The model states its operations as LexLean data: each request and its response, with their fields. The builder derives a JSON encoding from them.
-2. **Described.** The builder writes an OpenAPI 3.1 document for the app from the model, and nobody edits it. It includes the operations, their schemas, examples taken from the acceptance vectors, the refusals as typed errors, and the proved guarantees.
-3. **Carried in the holo** and content addressed, so a caller pins the exact contract by the app's BLAKE3 address.
-4. **The same operation reachable three ways,** one per caller the owner named:
+What the creator writes is only their app's model:
+- **Its operations,** for example chess's `move` and `legal-moves`.
+- **If they want to be paid, a price per operation** or a plan.
 
-| Caller | How they reach the app | Server involved |
-| --- | --- | --- |
-| Another Prism app | Calls by the app's address; the holospace routes the call between the two sandboxes in the browser | None |
-| An outside service | HTTP, `POST /api/{operation}`, when someone hosts the app (`prism-code run`, or a deployment) | The host |
-| An AI agent | Reads the same OpenAPI document (and a tool description derived from it) and calls through either route | Depends on the route |
+Everything else is derived: the endpoint, its OpenAPI description, its access rules, its metering and its typed errors. The host only carries bytes in and out. It decides nothing.
 
-5. **Secure by the capability design.** Offering the API is a declared capability (`expose`). Calling another app is a declared capability (`call`). Both are granted by the person and checked at the one gate. Every answer still comes from the proved model.
+```
+POST /api            one endpoint, every app, every caller
+GET  /api            the OpenAPI 3.1 description of that endpoint
+```
 
-## Why
+A call is one JSON body: `{ "operation": "move", "input": { ... } }`. An answer is `{ "output": { ... } }`, or a typed error `{ "error": { "code": ..., "message": ... } }`. In the OpenAPI document, the one `POST /api` operation has a request body of `oneOf` the app's operations, discriminated by `operation`. Standard tools, code generators and agents read that without anything Prism-specific.
 
-- **Canonical.** Today a caller must know an app's private text format, for example "moves separated by spaces". Typed operations derived from the model give every app the same shape and every caller the same way in.
-- **Seamless.** OpenAPI is what tools, gateways, code generators and agents already read. `prism-code generate` already writes typed clients from a holo; OpenAPI extends that to every language and tool.
-- **Secure.** Without capabilities, any page or service that can reach an app can call it. With `expose` and `call`, the person decides who may call what, and a call is never more than a request to the proved model.
-- **An edge no comparable tool has.** An API whose behaviour is proved, whose examples are replayed, and whose contract is pinned by content address. The description states the guarantees, so an agent can rely on them.
+## Why one endpoint, and why in LexLean
 
-## The model's side
+- **Canonical.** One shape for every app, so a caller who has called one Prism app knows how to call them all. Today each app has its own private text format.
+- **Simple for the creator.** They state operations, and the platform does the rest. There are no routes to write, no server, no gateway and no billing code.
+- **Secure because proved.**
+  - **Access:** "a call is answered only if the caller is allowed" is a theorem.
+  - **Payment:** "a paid operation never answers without a valid entitlement" is a theorem, and so is "every answered call is metered once".
+  - **Encoding:** "decoding an encoded value gives the value" is a theorem, so the encoding cannot be the weak point.
+- **One gate, one record.** The host passes every call to the proved API layer, which decides and records. The holospace's capability gate (already a proved LexLean kernel) decides whether the caller may reach the app at all.
 
-A new foundation module, `Foundation.Api.V1.Model`, lets an app state:
-- **Operations:** a name, a summary, the request structure and the response structure. Fields are Nat, Int, Bool, String, Bytes, lists and options of these, and nested structures.
-- **Refusals:** typed errors, each with a code, its text and the operation it belongs to. These are the R5 refusals the template contract already requires.
-- **Which operations are exposed,** and to whom: other apps, outside callers, or both. This feeds the `expose` request.
+## What is written in LexLean
 
-The guest stays `Bytes -> Bytes`.
-- **The encoding:** a request is the operation's name and its JSON body. An answer is the JSON result, or a typed error.
-- **Where it is proved:** the encoding is LexLean data and functions in the foundation, so its round trip is a theorem (decoding an encoded value gives the value), not an assumption.
-- **Old apps.** An app that states no operations keeps its text entry exactly as today. The description then has one operation, `invoke`, with a text body.
+A new foundation package, proved once and used by every app:
+
+| Module | States and proves |
+| --- | --- |
+| `Foundation.Api.V1.Model` | Operations, requests, responses and typed errors as data; the single call and answer envelope |
+| `Foundation.Api.V1.Json` | The JSON encoding of those structures. Proved: decoding an encoded value gives it back, and malformed input is refused with a typed error, never a wrong value |
+| `Foundation.Api.V1.Access` | Who may call which operation: the app's own page, other apps by address, outside callers, agents. Proved: an operation not exposed to a caller is never answered for it |
+| `Foundation.Api.V1.Pricing` | Optional. Free, a price per call, or plans with quotas. Proved: a paid operation answers only with a valid entitlement; each answered call is metered exactly once; a refused call is never charged |
+| `Foundation.Api.V1.Describe` | The OpenAPI document, written by a LexLean function from the app's operations, so the description cannot drift from what the app does |
+
+The app's own entry stays `Bytes -> Bytes`. The API layer wraps the app's model:
+
+```
+endpoint call = decode, then check access, then check entitlement, then the app's operation, then meter, then encode
+```
+
+This is one LexLean function, proved, and the app's operation inside it is the creator's own proved model. An app that states no operations gets one operation, `invoke`, with a text body, so every existing app has the endpoint unchanged.
 
 ## What the builder writes
 
-`openapi.json`, an object of the holo:
-- **Schemas:** one per operation, with each operation's request and response and their JSON schemas.
-- **Responses:** each refusal as a typed error response.
-- **Examples:** the acceptance vectors as request and response examples.
-- **`info.version`:** the app's version.
-- **`x-prism-address`:** the BLAKE3 address of the holo.
-- **`x-prism-guarantees`:** the proved theorems in plain words, each marked "proved by Lean's kernel".
-- **`x-prism-tested`:** what the examples cover.
+From the model, with no hand-written file:
+- **`openapi.json`,** an object of the holo, from `Foundation.Api.V1.Describe`. It contains:
+  - the single endpoint, with its request and response schemas and typed errors;
+  - the acceptance vectors as examples;
+  - the price per operation, when the creator set one;
+  - `x-prism-address`, the app's BLAKE3 address;
+  - `x-prism-guarantees`, the proved theorems in plain words, the API layer's own and the app's;
+  - `x-prism-tested`, what the examples cover.
+- **`prism-code generate --lang openapi`** writes the same document. The JS, Rust and Python clients are generated from it.
 
-`prism-code generate --lang openapi` writes the same document from a holo. The existing `--lang js`, `rust` and `python` clients are generated from it.
+## The same endpoint, reached three ways
 
-## The three routes
-
-### Other Prism apps
-The page or model of app A calls app B by B's address: `call(address, operation, body)` in `prism.js`, or a #631 effect for the model.
-- **Routing:** the holospace opens B in its own sandbox, judged as any holo is, and routes the call.
-- **Isolation:** neither app sees the other's storage.
-- **No server:** none is involved.
-- **Permissions:** A must declare `call` for B's address (or B's API by name and version), B must declare `expose`, and the person grants both.
-
-### Outside services
-When an app is hosted, `prism-code run` serves:
-- `GET /openapi.json`;
-- `POST /api/{operation}`;
-- the existing `POST /_hologram/intent` route, kept for compatibility.
-
-Hosting is explicit and never on by default. Running it is the host's decision and shows as "uses a server" under the `serverless` policy.
-
-### AI agents
-- **The same OpenAPI document,** plus a derived tool list, one tool per exposed operation, with its schema and its guarantees in the description.
-- **An agent connected to a holospace** calls through the app-to-app route, as an app with a `call` grant would.
-- **An agent connected over HTTP** calls the hosted route.
+| Caller | How | Server |
+| --- | --- | --- |
+| Another Prism app | `call(address, operation, input)` in `prism.js` (or a #631 effect for a model). The holospace opens the callee in its own sandbox and passes the call to its endpoint | None |
+| An outside service | `POST /api` over HTTP, when someone hosts the app (`prism-code run`, or a deployment). Hosting is explicit and never on by default | The host |
+| An AI agent | Reads `GET /api` (or `openapi.json` from the holo) and calls through either route. A tool list, one tool per exposed operation with its guarantees, is derived from the same document | Depends on the route |
 
 ## Security
 
-- **Deny by default.** No `expose` means the app has no API to anyone but its own page. No `call` means an app reaches no other app.
-- **Every call passes the gate:** the right operation, within the request size, and the caller granted. A refused call answers a typed `CapabilityDeniedError`.
-- **Every answer is the proved model's.** Nothing in the API path computes outside the model.
-- **The contract is pinned.** A caller names the app's address, and a changed app is a new address, so a caller never silently gets a different contract.
+- **Reaching an app is a capability** (`app-capabilities.md`):
+  - offering the endpoint to anyone but the app's own page is `expose`;
+  - calling another app is `call`;
+  - the person grants both;
+  - the holospace's gate decides each use.
+- **Inside the endpoint, the API layer decides,** proved: access, entitlement, metering.
+- **The contract is pinned.** A caller names the app's address, and a changed app is a new address.
+- **Every call and its outcome is recorded** in the container's journal, so a session can be replayed. The metering record is the journal.
+
+## Monetisation, if the creator chooses
+
+- **Declared in the model.** The creator sets a price per operation, or plans with quotas. It is part of the app's address, so a caller always knows what a call costs before making it.
+- **Entitlements.** A paid call carries an entitlement: a signed statement that the caller paid for a plan or a number of calls.
+  - The proved layer checks the entitlement's signature, its scope (this app's address and plan) and its remaining quota, then answers and meters.
+  - Verification uses a key the host holds (`device-key` / `secrets`), never one the app can read.
+- **What stays outside, and needs the owner's decision.** Taking the money itself, card or crypto, and issuing the entitlement requires a payment provider. That is a server in all but name. This proposal does not hide it. The provider is outside every app and every holospace, its signing key is pinned, and the proved layer only verifies what it signs. Which provider, and whether it may be a server, is open question 1.
 
 ## Phases
 
 | Phase | Delivers |
 | --- | --- |
-| 1 | `Foundation.Api.V1.Model`, typed operations and the proved JSON round trip; the builder writes `openapi.json`; `generate --lang openapi` |
-| 2 | Hosted routes in `prism-code run`: `GET /openapi.json` and `POST /api/{operation}` |
-| 3 | `expose` and `call` in the capability format and the gate (with `app-capabilities.md`, phase 1) |
-| 4 | App-to-app calls in holospaces (Holospace) |
-| 5 | Agent tool descriptions; an agent calling a chess app's `move` operation and reading its guarantees |
+| 1 | `Foundation.Api.V1` Model and Json, with the proved round trip; the endpoint in `prism-code run` (`POST /api`, `GET /api`); `openapi.json` in the holo; `generate --lang openapi` |
+| 2 | Access, proved; `expose` and `call` in the capability format and the gate (with `app-capabilities.md`, phase 1) |
+| 3 | App-to-app calls in holospaces (Holospace) |
+| 4 | Pricing and entitlements, proved; metering in the journal; the price shown in the IDE, the publish gate and the description |
+| 5 | Agent tool descriptions; an agent calling chess's `move` and reading its guarantees; a paid operation called with and without an entitlement |
 
 ## Open questions for the owner
 
-1. **The path and the format.** `POST /api/{operation}` with a JSON body is proposed. Should the existing `/_hologram/intent` remain the transport underneath (proposed: yes, for compatibility)?
-2. **Exposure by default.** Should a new app from `init` expose its operations to its own page only (proposed), or also to other apps?
-3. **Agent tools.** Should `prism-code` also write an MCP-style tool description? The standalone specification removed `prism-code`'s own MCP server; a static file an agent reads does not conflict with that, but an MCP server would.
+1. **Payments.** Which payment provider issues entitlements, and may it be a server outside the app? Without one, monetisation can verify and meter but cannot take money.
+2. **Exposure by default.** Should a new app from `init` expose its endpoint to its own page only (proposed), or also to other apps?
+3. **Agent tools.** Should `prism-code` also write an MCP-style tool file? A static file fits the standalone specification; a server would not.
+4. **The path.** `POST /api` and `GET /api` are proposed. `/_hologram/intent` stays underneath as the transport, for compatibility.
