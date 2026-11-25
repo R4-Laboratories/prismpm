@@ -1,0 +1,8 @@
+receipt 9e6539d1e1a0704762754830fdc0e69777244d8ef2d0e7481881cfcddfa65819 pass
+obligation vv-sdk
+revision 42cc3304fadb641b0edeabb91b0b000b64a4f32e
+sandbox prism/1 ghcr.io/uor-foundation/prismpm-sdk-candidate@sha256:6fe8aba8e5094c549a3c7f7ba26e1ff43c60ab7098403fdb35a7aff1dac56cad 1000:1000 0022 tmp/prismpm-home tmp publish
+peer runner
+workflow UOR-Foundation/prismpm/.github/workflows/prism-delegation.yml@refs/heads/main
+run 45617158266-1
+output image ghcr.io/uor-foundation/prismpm-sdk@sha256:1ad46483000bc7bbfc0c8346fd4ae70de6ff973a7f13d0ed234e7881175c08a1
