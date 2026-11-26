@@ -150,15 +150,13 @@ function equal(a, b) {
  * and whether its seal matches. The framing and the budget are enforced; the
  * seal is reported, so `inspect` can still look at a damaged holo.
  */
-export function layout(bytes, budget = APPLICATION_BUDGET, { sealKnown = false } = {}) {
+export function layout(bytes, budget = APPLICATION_BUDGET) {
   const format = formatOf(bytes);
   if (format === null) fail('archive.magic', 'a holo v5 or v6 file is a UORC archive (format 2, profile 1 or 2)');
   if (bytes.length < 8 + SEAL_LENGTH) fail('archive.bounds', 'UORC archive is truncated');
   const preimage = bytes.subarray(0, bytes.length - SEAL_LENGTH);
   const seal = bytes.subarray(bytes.length - SEAL_LENGTH);
-  // `sealKnown`: the caller has matched these exact bytes to a label they were verified under (archive.mjs,
-  // parseArchive's `verified`), so their seal is the one checked then, and is not computed again.
-  const sealed = sealKnown === true || equal(sealOf(format, preimage), seal);
+  const sealed = equal(sealOf(format, preimage), seal);
   if (preimage[6] !== 0 || preimage[7] !== 0) fail('archive.bounds', 'a holo is a self-contained archive whose objects are stored raw');
   let read = readUleb(preimage, 8);
   if (!read) fail('archive.bounds', 'object count is not a ULEB128');

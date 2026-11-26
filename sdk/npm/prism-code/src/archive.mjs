@@ -21,7 +21,7 @@
  */
 import { DigestMismatchError, fail } from './errors.mjs';
 import { blake3, blake3Hex, kappa as v4Label } from './blake3.mjs';
-import { formatOf, isUorc, labelOf, layout, readObjects, writeObjects } from './uorc.mjs';
+import { isUorc, labelOf, layout, readObjects, writeObjects } from './uorc.mjs';
 import { sha256HexSync } from './sha256.mjs';
 
 export const MAGIC = 'HOLO';
@@ -157,17 +157,10 @@ function isLabel(bytes) {
 /**
  * Parse an archive. Structural errors throw; integrity results are returned in
  * `verification` so a caller can decide what an unverified archive is worth.
- *
- * `verified`: the BLAKE3 label (`blake3:<64 hex>`) of a holo v6's whole bytes that the caller has already read
- * in full and found verified, such as an application it pinned at release. When these bytes are that label, their
- * seal, their objects' labels and their snapshot's row are the ones that read found, so they are taken as
- * declared instead of being hashed again: one pass over the bytes instead of five. Other bytes, and other
- * formats, are read in full. `verifiedBy` on the result names the label when it was used, and is null otherwise.
  */
-export function parseArchive(source, { verified = null } = {}) {
+export function parseArchive(source) {
   const bytes = asBytes(source);
-  if (verified !== null && !(typeof verified === 'string' && /^blake3:[0-9a-f]{64}$/.test(verified))) fail('archive.verified', `${JSON.stringify(verified)} is not the BLAKE3 label of a holo's bytes`);
-  if (isUorc(bytes)) return parseArchiveV5(bytes, verified);
+  if (isUorc(bytes)) return parseArchiveV5(bytes);
   if (bytes.length < HEADER_LENGTH + FOOTER_LENGTH) fail('archive.bounds', 'archive shorter than header and footer');
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const magic = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
@@ -294,8 +287,6 @@ export function parseArchive(source, { verified = null } = {}) {
     blobs,
     footer,
     fingerprint,
-    // A known label is used only for a v6 (parseArchive's `verified`); this format is always read in full.
-    verifiedBy: null,
     verification: {
       footer: footer === fingerprint,
       labels: labelMismatches.length === 0,
@@ -313,12 +304,8 @@ const hexOf = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0'
  * the model extension and the attestation object the attestation extension.
  * A v6 holo is a v5 holo whose seal is BLAKE3 and whose every κ is `blake3:` (ADR-018).
  */
-function parseArchiveV5(bytes, verified = null) {
-  // A v6 whose whole bytes are the label its caller verified it under (parseArchive's `verified`) is that read's
-  // bytes: its seal and its objects' labels are the ones found then, and are taken as declared below.
-  const whole = verified !== null && formatOf(bytes) === 6 ? labelOf(6, bytes) : null;
-  const known = whole !== null && whole === verified;
-  const { format, objects, sealed, seal, preimage } = layout(bytes, undefined, { sealKnown: known });
+function parseArchiveV5(bytes) {
+  const { format, objects, sealed, seal, preimage } = layout(bytes);
   const kappa = (object) => labelOf(format, object);
   // A v6 may carry the optional snapshot and sources after `model`; its manifest's rows say which (ADR-018).
   let optional = [];
@@ -354,15 +341,10 @@ function parseArchiveV5(bytes, verified = null) {
   if (holoManifest?.schema !== MANIFEST_SCHEMA[format]) fail('archive.manifest', `the manifest schema is ${JSON.stringify(holoManifest?.schema)}, expected ${MANIFEST_SCHEMA[format]}`);
   const layer = (kind) => (Array.isArray(holoManifest.layers) ? holoManifest.layers.find((l) => l.kind === kind) : undefined);
   const labels = [holoManifest.requires, layer('wasm')?.kappa, layer('view')?.kappa];
-  const listed = Array.isArray(holoManifest.objects) ? holoManifest.objects : [];
-  // Each object's label, computed once: the blobs and the comparison with the manifest's rows share it. Under a
-  // known label it is the row's own, the label that read found, where the row names this object's role and length.
+  // Each object's label, computed once: the blobs and the comparison with the manifest's rows share it.
   const found = new Map();
   const labelAt = (index) => {
-    if (!found.has(index)) {
-      const row = known ? listed.find((l) => l?.role === roles[index] && l?.length === objects[index].length) : undefined;
-      found.set(index, typeof row?.kappa === 'string' ? row.kappa : kappa(objects[index].bytes));
-    }
+    if (!found.has(index)) found.set(index, kappa(objects[index].bytes));
     return found.get(index);
   };
   // The capability set, guest, view and model, then the optional objects: each a blob a statement may name.
@@ -375,6 +357,7 @@ function parseArchiveV5(bytes, verified = null) {
     extensions.push({ name: 'https://uor.foundation/extension/attestation-bundle/v1', payload, text: text(payload, 'the attestation object'), section: base });
   }
   const metadataText = text(objects[1].bytes, 'the source manifest');
+  const listed = Array.isArray(holoManifest.objects) ? holoManifest.objects : [];
   const expected = [1, 3, 4, 5, 6, ...optional.map((_, i) => ROLES_V5.length + i)].map((index) => ({ role: roles[index], kappa: labelAt(index), length: objects[index].length }));
   const labelMismatches = expected
     .filter((row, i) => listed[i]?.role !== row.role || listed[i]?.kappa !== row.kappa || listed[i]?.length !== row.length)
@@ -395,11 +378,9 @@ function parseArchiveV5(bytes, verified = null) {
     blobs,
     footer: fingerprint,
     fingerprint: sealed ? fingerprint : null,
-    kappa: whole ?? kappa(bytes),
+    kappa: kappa(bytes),
     optional,
-    // The snapshot's row and the sources were checked when the known label was verified.
-    optionalProblem: known ? null : optionalProblemOf(optional, objects, metadataText),
-    verifiedBy: known ? verified : null,
+    optionalProblem: optionalProblemOf(optional, objects, metadataText),
     verification: {
       footer: sealed,
       seal: sealed,

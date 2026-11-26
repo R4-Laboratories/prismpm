@@ -258,11 +258,9 @@ function worldWithinGrant(directory, grant) {
  * Open a `.holo` archive from bytes. `options.capabilities` is the capability
  * file the guest runs under and `options.capabilitySet` the set to apply,
  * `default` unless named; without a file the holo is granted nothing.
- * `options.verified` is the BLAKE3 label the caller already verified these exact bytes under, such as an
- * application it pinned at release: a holo v6 that is that label is not hashed again (archive.mjs, parseArchive).
  */
 export async function loadArchive(source, options = {}) {
-  const parsed = parseArchive(asBytes(source), { verified: options.verified ?? null });
+  const parsed = parseArchive(asBytes(source));
   // An altered archive is refused before anything inside it is read, so damage is
   // named as damage, not as whichever document it happened to break.
   if (!parsed.verification.footer) refuseUnverified('integrity failure: the holo was altered: the footer is not the BLAKE3 of the body', options);

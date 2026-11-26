@@ -229,30 +229,6 @@ test('a v6 carries its snapshot and sources after the model, listed in its rows,
   assert.ok(parsed.blobs.some((b) => b.label === `blake3:${blake3Hex(snapshotBytes)}`));
 });
 
-test('a v6 read under the label its caller verified it by reads as a full read does, and only those bytes do', async () => {
-  const label = `blake3:${blake3Hex(carried)}`;
-  const full = parseArchive(carried);
-  const known = parseArchive(carried, { verified: label });
-  const facts = (p) => ({ kappa: p.kappa, footer: p.footer, fingerprint: p.fingerprint, verification: p.verification, optionalProblem: p.optionalProblem, blobs: p.blobs.map((b) => [b.label, b.section]) });
-  assert.deepEqual(facts(known), facts(full));
-  assert.deepEqual([full.verifiedBy, known.verifiedBy], [null, label], 'the read says when it took the caller at its word');
-  assert.equal(resolveArchive(known).identities.verified, true);
-  // Other bytes under that label are read in full: one changed byte breaks the seal, as without it.
-  const altered = carried.slice();
-  altered[altered.length >> 1] ^= 1;
-  const damaged = parseArchive(altered, { verified: label });
-  assert.deepEqual([damaged.verification.seal, damaged.verifiedBy], [false, null]);
-  // A wrong snapshot under its own label is not this holo's label, so its problem is still found.
-  const objects = carried.length && parseArchive(carried).sections.map((s) => s.body.slice());
-  const wrongSnapshot = reassemble([...objects.slice(0, 7), enc.encode('{"another":"snapshot"}'), objects[8]], OPTIONAL_ROLES_V6);
-  assert.match(parseArchive(wrongSnapshot, { verified: label }).optionalProblem, /sha256 is not the source manifest/);
-  // Only a BLAKE3 label names a verification; a SHA-256 or anything else is refused, not ignored.
-  for (const verified of [`sha256:${'0'.repeat(64)}`, 'blake3:00', 42]) assert.throws(() => parseArchive(carried, { verified }), { code: 'archive.verified' });
-  // loadArchive takes the same option.
-  const { loadArchive } = await import('../src/index.mjs');
-  assert.equal((await loadArchive(carried, { verified: label })).identities.verified, true);
-});
-
 test('a snapshot that is not its row, and sources naming a file outside the set, are refused', async () => {
   const objects = parseArchive(carried).sections.map((s) => s.body.slice());
   const wrongSnapshot = reassemble([...objects.slice(0, 7), enc.encode('{"another":"snapshot"}'), objects[8]], OPTIONAL_ROLES_V6);
