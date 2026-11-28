@@ -254,7 +254,6 @@ RUN cargo build --locked --release --package prismpm \
     && cargo build --locked --release --manifest-path vendor/lexlean/Cargo.toml --bin lexlean \
     && cargo fetch --locked \
     && cargo fetch --locked --manifest-path vendor/lexlean/Cargo.toml \
-    && bash scripts/fetch-oracle-cargo.sh \
     && mkdir -p /opt/prismpm/share \
     && node sdk/generate-account-genesis.mjs install \
     && install -m 0755 target/release/prismpm /usr/local/bin/prismpm \
