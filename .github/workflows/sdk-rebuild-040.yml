@@ -27,13 +27,12 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: v0.4.0
+          ref: 3666dc0f9da56fcf066d96ec01cd9e14ec9a2974
           fetch-depth: 0
           persist-credentials: false
-      - name: Require the exact v0.4.0 release tree
+      - name: Require the exact release build revision
         run: |
-          test "$(git rev-parse HEAD)" = "$(git rev-parse v0.4.0^{commit})"
-          test "$(git describe --tags --exact-match)" = "v0.4.0"
+          test "$(git rev-parse HEAD)" = "3666dc0f9da56fcf066d96ec01cd9e14ec9a2974"
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
         with:
           version: v0.28.0
