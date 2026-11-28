@@ -1,0 +1,161 @@
+name: Rebuild SDK 0.4.0 under R4
+on:
+  push:
+    branches: [ai/sdk-rebuild-040]
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  SDK_REPOSITORY: ghcr.io/r4-laboratories/prismpm-sdk
+  SOURCE_REPOSITORY: https://github.com/UOR-Foundation/PrismPM
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: v0.4.0
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the exact v0.4.0 release tree
+        run: |
+          test "$(git rev-parse HEAD)" = "$(git rev-parse v0.4.0^{commit})"
+          test "$(git describe --tags --exact-match)" = "v0.4.0"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+        with:
+          version: v0.28.0
+          driver-opts: image=moby/buildkit@sha256:de10faf919fc71ba4eb1dd7bd6449566d012b0c9436b1c61bfee21d621b009aa
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Fetch the historical bootstrap from its copied release
+        run: |
+          curl --fail --location --silent --show-error --max-time 240 \
+            "https://github.com/R4-Laboratories/prismpm/releases/download/v0.2.0/prismpm-0.2.0-x86_64-unknown-linux-gnu.tar.gz" \
+            --output /tmp/prismpm-bootstrap.tar.gz
+          echo "f3dd999f5618db154fa06222a06f9de95d86e1dbf683954426ea91c974cbe24c  /tmp/prismpm-bootstrap.tar.gz" | sha256sum --check --strict
+      - name: Route the historical bootstrap URL to the identical copied bytes
+        run: |
+          mkdir -p /tmp/prismpm-curl
+          cat > /tmp/prismpm-curl/curl <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          source_url="https://github.com/UOR-Foundation/PrismPM/releases/download/v0.2.0/prismpm-0.2.0-x86_64-unknown-linux-gnu.tar.gz"
+          found=0
+          for arg in "$@"; do
+            if [ "$arg" = "$source_url" ]; then found=1; fi
+          done
+          if [ "$found" = 1 ]; then
+            out=""
+            previous=""
+            for arg in "$@"; do
+              if [ "$previous" = "--output" ]; then out="$arg"; fi
+              previous="$arg"
+            done
+            test -n "$out"
+            cp /tmp/prismpm-bootstrap.tar.gz "$out"
+            exit 0
+          fi
+          exec /usr/bin/curl "$@"
+          SH
+          chmod 0755 /tmp/prismpm-curl/curl
+      - name: Build the SDK platform from the release tree
+        env:
+          ARCH: ${{ matrix.arch }}
+          PATH: /tmp/prismpm-curl:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+        run: |
+          set -euo pipefail
+          revision=$(git rev-parse HEAD)
+          node scripts/sdk-image-inputs.mjs build . "$revision" runtime \
+            --platform "linux/$ARCH" \
+            --output "type=registry,name=$SDK_REPOSITORY,push-by-digest=true,name-canonical=true,rewrite-timestamp=true,oci-mediatypes=true" \
+            --metadata-file "$RUNNER_TEMP/$ARCH-build.json" \
+            --provenance=false --sbom=false \
+            --build-arg SOURCE_DATE_EPOCH=0 \
+            --label org.opencontainers.image.created=1970-01-01T00:00:00Z \
+            --label "org.opencontainers.image.revision=$revision" \
+            --label "org.opencontainers.image.source=$SOURCE_REPOSITORY" \
+            --label org.opencontainers.image.version=0.4.0
+          node scripts/sdk-image-inputs.mjs digest "$RUNNER_TEMP/$ARCH-build.json" | tee "$RUNNER_TEMP/$ARCH.digest"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/${{ matrix.arch }}.digest
+            ${{ runner.temp }}/${{ matrix.arch }}-build.json
+          if-no-files-found: error
+          retention-days: 7
+
+  index:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: sdk-*
+          path: ${{ runner.temp }}/sdk
+          merge-multiple: true
+      - name: Install oras and log in
+        run: |
+          curl --fail --location --silent --show-error \
+            "https://github.com/oras-project/oras/releases/download/v1.3.0/oras_1.3.0_linux_amd64.tar.gz" \
+            --output /tmp/oras.tar.gz
+          echo "6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64  /tmp/oras.tar.gz" | sha256sum --check --strict
+          tar -xzf /tmp/oras.tar.gz -C /usr/local/bin oras
+          echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Compose and publish the multi-platform index
+        run: |
+          set -euo pipefail
+          amd64=$(cat "$RUNNER_TEMP/sdk/amd64.digest")
+          arm64=$(cat "$RUNNER_TEMP/sdk/arm64.digest")
+          test "$amd64" = "sha256:d4c70e8ce6ca4467451a08d0d87ffa5f8f0301950174a95895fe00e3f8c12583"
+          test "$arm64" = "sha256:9d0711c22b726dac0ccf2fb47ea1c18bf431baa64506a9fd30bd2700cde8da8b"
+          oras manifest fetch "$SDK_REPOSITORY@$amd64" --output "$RUNNER_TEMP/amd64.manifest.json"
+          oras manifest fetch "$SDK_REPOSITORY@$arm64" --output "$RUNNER_TEMP/arm64.manifest.json"
+          node -e '
+            const fs = require("fs");
+            const read = (arch) => JSON.parse(fs.readFileSync(`$RUNNER_TEMP/${arch}.manifest.json`));
+            const index = {schemaVersion:2, mediaType:"application/vnd.oci.image.index.v1+json", manifests:[
+              {mediaType:"application/vnd.oci.image.manifest.v1+json", digest:process.argv[1], size:fs.statSync(`$RUNNER_TEMP/amd64.manifest.json`).size, platform:{architecture:"amd64",os:"linux"}},
+              {mediaType:"application/vnd.oci.image.manifest.v1+json", digest:process.argv[2], size:fs.statSync(`$RUNNER_TEMP/arm64.manifest.json`).size, platform:{architecture:"arm64",os:"linux"}}
+            ]};
+            fs.writeFileSync(`$RUNNER_TEMP/index.json`, JSON.stringify(index));
+          ' "$amd64" "$arm64"
+          digest="sha256:$(sha256sum "$RUNNER_TEMP/index.json" | cut -d' ' -f1)"
+          echo "index digest: $digest"
+          test "$digest" = "sha256:d6c263a733a6bc36e0458c3f5b9a1f5ea9c14dfbe8c257d3f650a960b5fe633c"
+          oras manifest push "$SDK_REPOSITORY@$digest" "$RUNNER_TEMP/index.json"
+          oras tag "$SDK_REPOSITORY@$digest" 0.4.0 latest
+          docker manifest inspect "$SDK_REPOSITORY:0.4.0" > "$RUNNER_TEMP/check.json"
+          echo "$SDK_REPOSITORY@$digest" | tee "$RUNNER_TEMP/sdk-image.txt"
+      - name: Make the package public for consumer workflows
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method PATCH "/orgs/R4-Laboratories/packages/container/prismpm-sdk" \
+            -f visibility=public || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sdk-published
+          path: |
+            ${{ runner.temp }}/sdk-image.txt
+            ${{ runner.temp }}/index.json
+          if-no-files-found: error
+          retention-days: 30
