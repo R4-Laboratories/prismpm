@@ -1,0 +1,22 @@
+name: Probe Hologram fetch
+on:
+  push:
+    branches: [ai/sdk-probe-hologram]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Probe the pinned Hologram commit
+        env:
+          SHA: 2bda6a9a9476872dade705bd61ece4209607f6da
+        run: |
+          set -x
+          git ls-remote https://github.com/Hologram-Technologies/hologram HEAD refs/heads/main || true
+          curl -sS -o /dev/null -w 'info-refs HTTP %{http_code}\n' "https://github.com/Hologram-Technologies/hologram/info/refs?service=git-upload-pack" || true
+          rm -rf /tmp/hologram
+          git clone --bare --filter=blob:none https://github.com/Hologram-Technologies/hologram /tmp/hologram || true
+          git -C /tmp/hologram cat-file -e "$SHA" && echo "commit present" || echo "commit absent"
+          GIT_TERMINAL_PROMPT=0 git -C /tmp/hologram fetch --depth=1 origin "$SHA" && echo "fetch by sha ok" || echo "fetch by sha failed"
