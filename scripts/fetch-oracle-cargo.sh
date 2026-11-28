@@ -96,9 +96,7 @@ cp tests/hologram-oracle/Cargo.toml "$oracle_work/harness/Cargo.toml"
 cp tests/hologram-oracle/Cargo.lock "$oracle_work/harness/Cargo.lock"
 cp tests/hologram-oracle/src/main.rs "$oracle_work/harness/src/main.rs"
 
-for manifest in "$oracle_work/harness/Cargo.toml" \
-  tests/holo-codec-oracle/Cargo.toml \
-  tests/holo-browser-codec/Cargo.toml \
+for manifest in tests/holo-browser-codec/Cargo.toml \
   tests/holo-primary-component/driver/Cargo.toml \
   tests/browser-pkce/driver/Cargo.toml \
   tests/browser-session-operation/driver/Cargo.toml \
