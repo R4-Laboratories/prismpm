@@ -128,20 +128,29 @@ jobs:
           test "$arm64" = "sha256:9d0711c22b726dac0ccf2fb47ea1c18bf431baa64506a9fd30bd2700cde8da8b"
           oras manifest fetch "$SDK_REPOSITORY@$amd64" --output "$RUNNER_TEMP/amd64.manifest.json"
           oras manifest fetch "$SDK_REPOSITORY@$arm64" --output "$RUNNER_TEMP/arm64.manifest.json"
-          node -e '
-            const fs = require("fs");
-            const read = (arch) => JSON.parse(fs.readFileSync(`$RUNNER_TEMP/${arch}.manifest.json`));
-            const index = {schemaVersion:2, mediaType:"application/vnd.oci.image.index.v1+json", manifests:[
-              {mediaType:"application/vnd.oci.image.manifest.v1+json", digest:process.argv[1], size:fs.statSync(`$RUNNER_TEMP/amd64.manifest.json`).size, platform:{architecture:"amd64",os:"linux"}},
-              {mediaType:"application/vnd.oci.image.manifest.v1+json", digest:process.argv[2], size:fs.statSync(`$RUNNER_TEMP/arm64.manifest.json`).size, platform:{architecture:"arm64",os:"linux"}}
-            ]};
-            fs.writeFileSync(`$RUNNER_TEMP/index.json`, JSON.stringify(index));
-          ' "$amd64" "$arm64"
+          python3 - "$amd64" "$arm64" "$RUNNER_TEMP" <<'PY'
+          import json, os, sys
+          amd64, arm64, root = sys.argv[1:]
+          manifests = []
+          for arch, digest in (("amd64", amd64), ("arm64", arm64)):
+              path = os.path.join(root, f"{arch}.manifest.json")
+              manifests.append({
+                  "mediaType": "application/vnd.oci.image.manifest.v1+json",
+                  "digest": digest,
+                  "size": os.path.getsize(path),
+                  "platform": {"architecture": arch, "os": "linux"},
+              })
+          index = {"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json", "manifests": manifests}
+          with open(os.path.join(root, "index.json"), "w", encoding="utf-8") as handle:
+              json.dump(index, handle, separators=(",", ":"))
+          PY
           digest="sha256:$(sha256sum "$RUNNER_TEMP/index.json" | cut -d' ' -f1)"
           echo "index digest: $digest"
           test "$digest" = "sha256:d6c263a733a6bc36e0458c3f5b9a1f5ea9c14dfbe8c257d3f650a960b5fe633c"
           oras manifest push "$SDK_REPOSITORY@$digest" "$RUNNER_TEMP/index.json"
-          oras tag "$SDK_REPOSITORY@$digest" 0.4.0 latest
+          oras manifest push "$SDK_REPOSITORY:0.4.0" "$RUNNER_TEMP/index.json"
+          oras manifest push "$SDK_REPOSITORY:latest" "$RUNNER_TEMP/index.json"
+          test "$(oras resolve "$SDK_REPOSITORY:0.4.0")" = "$digest"
           docker manifest inspect "$SDK_REPOSITORY:0.4.0" > "$RUNNER_TEMP/check.json"
           echo "$SDK_REPOSITORY@$digest" | tee "$RUNNER_TEMP/sdk-image.txt"
       - name: Make the package public for consumer workflows
